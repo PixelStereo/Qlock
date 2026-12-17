@@ -17,6 +17,8 @@ namespace icons = pxs::devicemanager::railicons;
 namespace scenario = pxs::scenario;
 namespace tl = pxs::core::timeline;
 
+static void demo(scenario::Scenario &show);
+
 class Workspace final : public QMainWindow
 {
 public:
@@ -29,12 +31,21 @@ public:
         setWindowTitle("Qlock");
         m_saved = project();
         m_workspace = new QStackedWidget;
-        m_workspace->addWidget(m_show.timelineEditor(&m_undo));
+        auto *editing = new QStackedWidget;
+        m_workspace->addWidget(editing);
+        editing->addWidget(m_show.timelineEditor(&m_undo));
         auto *composition = new QTabWidget;
         composition->addTab(m_show.graphView(&m_undo), tr("Graph"));
         composition->addTab(m_show.interactionEditor(), tr("Rules"));
         composition->addTab(m_show.activityView(), tr("Running timelines"));
         m_workspace->addWidget(composition);
+        editing->addWidget(startPage(composition));
+        const auto updateEditor = [this, editing] {
+            editing->setCurrentIndex(m_show.currentTimeline() ? 0 : 1);
+        };
+        connect(&m_show, &scenario::Scenario::selectionChanged, editing, updateEditor);
+        connect(&m_show, &scenario::Scenario::changed, editing, updateEditor);
+        updateEditor();
         m_workspace->addWidget(m_show.sequenceEditor(&m_undo));
         setCentralWidget(m_workspace);
         createMenus();
@@ -106,6 +117,54 @@ protected:
     }
 
 private:
+    QWidget *startPage(QTabWidget *composition)
+    {
+        auto *page = new QWidget;
+        auto *center = new QVBoxLayout(page);
+        auto *card = new QWidget;
+        card->setMinimumWidth(410);
+        card->setMaximumWidth(560);
+        center->addWidget(card, 0, Qt::AlignCenter);
+        auto *layout = new QVBoxLayout(card);
+        auto *title = new QLabel(tr("Start a project"));
+        title->setObjectName("startTitle");
+        layout->addWidget(title);
+        const auto action = [card, layout](const QString &name, const QString &hint) {
+            auto *button = new QPushButton(name, card);
+            button->setObjectName("startAction");
+            layout->addWidget(button);
+            auto *detail = new QLabel(hint, card);
+            detail->setWordWrap(true);
+            layout->addWidget(detail);
+            layout->addSpacing(14);
+            return button;
+        };
+        connect(action(tr("Connect a device"), tr("Choose OSC, OSCQuery, MIDI or DMX in the Device Manager.")),
+                &QPushButton::clicked, this, [this] { m_devices->show(); m_devices->raise(); });
+        connect(action(tr("Create a timeline"), tr("Animate a target, add events and set the loop count.")),
+                &QPushButton::clicked, this, [this] {
+            const auto name = QInputDialog::getText(this, tr("New timeline"), tr("Name")).trimmed();
+            if (!name.isEmpty()) m_show.addTimeline(name);
+        });
+        connect(action(tr("Build a sensor rule"), tr("Choose an input and the action it triggers.")),
+                &QPushButton::clicked, this, [this, composition] {
+            switchWorkspace(1);
+            composition->setCurrentIndex(1);
+        });
+        connect(action(tr("Explore the demo"), tr("Try a presence sensor and simultaneous timelines in simulation.")),
+                &QPushButton::clicked, this, &Workspace::openDemo);
+        return page;
+    }
+
+    void openDemo()
+    {
+        if (!canReplace() || !loadProject(m_empty, m_show)) return;
+        demo(m_show);
+        m_undo.clear();
+        remember({});
+        switchWorkspace(1);
+    }
+
     QJsonDocument project() const
     {
         return QJsonDocument(QJsonObject{{"format", "qlock-2"}, {"devices", m_context.devices.toJson()},
@@ -162,6 +221,7 @@ private:
     {
         m_menu = new pxs::AppMenu({"Qlock", "PixelStereo/Qlock", qApp->applicationVersion()}, menuBar(), this);
         m_menu->setDocumentOpen(true);
+        connect(m_menu->fileMenu()->addAction(tr("Open demo")), &QAction::triggered, this, &Workspace::openDemo);
         connect(m_menu, &pxs::AppMenu::newRequested, this, [this] {
             if (!canReplace() || !loadProject(m_empty, m_show)) return;
             m_undo.clear();
@@ -414,6 +474,8 @@ int main(int argc, char **argv)
     pxs::apply(app, palette, R"(
         QToolBar { padding: 4px; spacing: 5px; border: 0; background: @alternate; }
         QLabel#wordmark { font-weight: 750; font-size: 19px; padding: 2px 14px 2px 8px; }
+        QLabel#startTitle { font-size: 24px; font-weight: 700; padding-bottom: 14px; }
+        QPushButton#startAction { text-align: left; padding: 10px 14px; font-weight: 650; border-left: 3px solid @link; }
         QLabel#status { font-size: 10px; font-weight: 700; padding: 0 12px; }
         QDockWidget::title { background: @alternate; padding: 4px 8px; }
         QHeaderView::section { padding: 4px 6px; }
@@ -442,9 +504,9 @@ int main(int argc, char **argv)
     QObject::connect(&show, &scenario::Scenario::simulationChanged, &app, refreshDmx);
     const QJsonObject empty{{"format", "qlock-2"}, {"devices", devices.toJson()}, {"show", show.toJson()}};
     const QSettings settings;
-    if (test || preview >= 0 || !settings.contains("autosave"))
+    if (test || (preview >= 0 && arguments.value(preview + 1) != "start"))
         demo(show);
-    else if (settings.value("restore", true).toBool())
+    else if (preview < 0 && settings.value("restore", true).toBool())
         Workspace::loadProject(QJsonDocument::fromJson(settings.value("autosave").toByteArray()).object(), show);
     Workspace workspace(show, empty);
     if (!test && preview < 0 && settings.value("discover", true).toBool())
@@ -480,7 +542,9 @@ int main(int argc, char **argv)
             && show.animation(trigger.timeline)->repeat == 3;
         const auto stored = show.toJson();
         const bool roundTrip = show.fromJson(stored) && show.toJson() == stored;
-        QTimer::singleShot(250, &app, [&app, ok = parallel && roundTrip] { app.exit(ok ? 0 : 1); });
+        const bool blank = Workspace::loadProject(empty, show) && show.timelines().empty()
+            && show.triggers().isEmpty() && show.simulation();
+        QTimer::singleShot(250, &app, [&app, ok = parallel && roundTrip && blank] { app.exit(ok ? 0 : 1); });
     } else {
         workspace.showMaximized();
     }
