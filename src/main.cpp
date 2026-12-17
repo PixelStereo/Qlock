@@ -1,0 +1,421 @@
+#include <pxs/LoopPump.h>
+#include <pxs/Scenario.h>
+#include <pxs/Theme.h>
+#include <pxs/devicemanager/RailIcons.h>
+#include <pxs/devicemanager/StandardPages.h>
+
+#include <QtWidgets>
+#include <QJsonDocument>
+#include <QSaveFile>
+
+namespace dm = pxs::devicemanager;
+namespace icons = pxs::devicemanager::railicons;
+namespace scenario = pxs::scenario;
+namespace tl = pxs::core::timeline;
+
+class Workspace final : public QMainWindow
+{
+public:
+    explicit Workspace(scenario::Scenario &show)
+        : m_show(show), m_context(show.context())
+    {
+        m_context.history.setStack(&m_undo);
+        resize(1510, 900);
+        setDockOptions(AllowNestedDocks | AllowTabbedDocks | GroupedDragging);
+        setWindowTitle("Qlock");
+        m_workspace = new QStackedWidget;
+        m_workspace->addWidget(m_show.timelineEditor(&m_undo));
+        auto *scenario = new QSplitter(Qt::Vertical);
+        auto *composition = new QTabWidget(scenario);
+        composition->addTab(m_show.graphView(&m_undo), tr("Graph"));
+        composition->addTab(m_show.interactionEditor(), tr("Rules"));
+        scenario->addWidget(composition);
+        scenario->addWidget(m_show.traceView());
+        scenario->addWidget(m_show.activityView());
+        scenario->setSizes({370, 175, 115});
+        m_workspace->addWidget(scenario);
+        m_workspace->addWidget(m_show.sequenceEditor(&m_undo));
+        setCentralWidget(m_workspace);
+        createMenus();
+
+        auto *bar = addToolBar(tr("Workspace"));
+        bar->setObjectName("workspace-toolbar");
+        bar->setMovable(false);
+        auto *wordmark = new QLabel("Qlock");
+        wordmark->setObjectName("wordmark");
+        bar->addWidget(wordmark);
+        const QStringList modes{tr("Edit"), tr("Scenario"), tr("Live")};
+        auto *group = new QActionGroup(this);
+        for (int i = 0; i < modes.size(); ++i) {
+            auto *action = bar->addAction(modes[i]);
+            action->setCheckable(true);
+            group->addAction(action);
+            m_modes.append(action);
+            connect(action, &QAction::triggered, this, [this, i] { switchWorkspace(i); });
+        }
+        m_modes[0]->setChecked(true);
+        bar->addSeparator();
+        auto *simulation = bar->addAction(tr("Simulation"));
+        simulation->setCheckable(true);
+        simulation->setChecked(m_show.simulation());
+        simulation->setToolTip(tr("Enable simulation to keep show output local."));
+        connect(simulation, &QAction::toggled, &m_show, &scenario::Scenario::setSimulation);
+        connect(&m_show, &scenario::Scenario::simulationChanged, simulation, &QAction::setChecked);
+        connect(bar->addAction(tr("Stop all")), &QAction::triggered, this,
+                [this] { m_show.stopAll(m_show.sequencer()); });
+        auto *spacer = new QWidget(bar);
+        spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        bar->addWidget(spacer);
+        m_status = new QLabel(bar);
+        m_status->setObjectName("status");
+        bar->addWidget(m_status);
+        connect(&m_show, &scenario::Scenario::simulationChanged, this, &Workspace::updateStatus);
+        updateStatus();
+
+        m_devices = addPanel("devices", false, false);
+        m_library = addPanel("library", false, false);
+        m_trace = addPanel("trace", false, false);
+        for (const auto &kind : m_settings.value("extraPanels").toStringList())
+            addPanel(kind, false, true);
+        restoreGeometry(m_settings.value("geometry").toByteArray());
+        const int initial = qBound(0, m_settings.value("workspace", 0).toInt(), 2);
+        applyWorkspace(initial);
+    }
+
+    ~Workspace() override { m_context.history.setStack(nullptr); }
+    void selectWorkspace(int index) { switchWorkspace(qBound(0, index, 2)); }
+
+protected:
+    void closeEvent(QCloseEvent *event) override
+    {
+        m_settings.setValue("workspace", m_workspace->currentIndex());
+        m_settings.setValue("geometry", saveGeometry());
+        m_settings.setValue("extraPanels", m_extraPanels);
+        for (auto *dock : findChildren<QDockWidget *>(Qt::FindDirectChildrenOnly)) {
+            if (auto *manager = dock->findChild<dm::Manager *>())
+                m_settings.setValue(dock->property("railPageKey").toString(), manager->rail().current());
+        }
+        saveWorkspace();
+        m_settings.setValue("autosave", project().toJson(QJsonDocument::Compact));
+        QMainWindow::closeEvent(event);
+    }
+
+private:
+    QJsonDocument project() const
+    {
+        return QJsonDocument(QJsonObject{{"format", "qlock-2"}, {"devices", m_context.devices.toJson()},
+                                         {"show", m_show.toJson()}});
+    }
+
+    void createMenus()
+    {
+        auto *file = menuBar()->addMenu(tr("Project"));
+        auto *open = file->addAction(tr("Open…"));
+        open->setShortcut(QKeySequence::Open);
+        connect(open, &QAction::triggered, this, [this] {
+            const auto path = QFileDialog::getOpenFileName(this, tr("Open Qlock project"), {}, tr("Qlock projects (*.qlock)"));
+            if (path.isEmpty()) return;
+            QFile input(path);
+            if (!input.open(QIODevice::ReadOnly) || input.size() > 64 * 1024 * 1024
+                || !loadProject(QJsonDocument::fromJson(input.readAll()).object(), m_show)) {
+                QMessageBox::warning(this, tr("Open project"), tr("This Qlock project could not be opened."));
+                return;
+            }
+            m_undo.clear();
+            setWindowTitle(QFileInfo(path).completeBaseName() + " — Qlock");
+        });
+        auto *save = file->addAction(tr("Save as…"));
+        save->setShortcut(QKeySequence::Save);
+        connect(save, &QAction::triggered, this, [this] {
+            auto path = QFileDialog::getSaveFileName(this, tr("Save Qlock project"), {}, tr("Qlock projects (*.qlock)"));
+            if (path.isEmpty()) return;
+            if (!path.endsWith(".qlock", Qt::CaseInsensitive)) path += ".qlock";
+            QSaveFile output(path);
+            const auto bytes = project().toJson();
+            if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit())
+                QMessageBox::warning(this, tr("Save project"), output.errorString());
+        });
+        auto *edit = menuBar()->addMenu(tr("Edit"));
+        auto *undo = m_undo.createUndoAction(this, tr("Undo"));
+        auto *redo = m_undo.createRedoAction(this, tr("Redo"));
+        undo->setShortcut(QKeySequence::Undo);
+        redo->setShortcut(QKeySequence::Redo);
+        edit->addActions({undo, redo});
+
+        m_panels = menuBar()->addMenu(tr("Panels"));
+        for (const auto &kind : {QString("devices"), QString("library"), QString("trace"), QString("timelines"), QString("sequences")}) {
+            connect(m_panels->addAction(tr("New %1 panel").arg(panelTitle(kind))), &QAction::triggered, this,
+                    [this, kind] { addPanel(kind, true, true); });
+        }
+        m_panels->addSeparator();
+        auto *full = m_panels->addAction(tr("Full screen"));
+        full->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_F));
+        connect(full, &QAction::triggered, this, [this] { isFullScreen() ? showNormal() : showFullScreen(); });
+        m_panels->addSeparator();
+    }
+
+    static QString panelTitle(const QString &kind)
+    {
+        if (kind == "devices") return tr("Device Manager");
+        if (kind == "library") return tr("Library");
+        if (kind == "timelines") return tr("Timelines");
+        if (kind == "sequences") return tr("Sequences");
+        return tr("Rehearsal");
+    }
+
+    QDockWidget *addPanel(const QString &kind, bool floating, bool extra)
+    {
+        auto *dock = new QDockWidget(panelTitle(kind), this);
+        dock->setObjectName(kind + QString::number(++m_panelCount));
+        auto *rail = new dm::Manager(m_context, dock);
+        rail->setCompact(true);
+        if (kind == "devices") {
+            rail->addPage({tr("Parameters"), tr("Search declared and discovered parameters"), icons::ports, m_show.parameterView()});
+            rail->addPage(dm::pages::osc(m_context));
+            rail->addPage(dm::pages::oscQuery(m_context));
+            rail->addPage(dm::pages::midi(m_context));
+            rail->addPage(dm::pages::dmx(m_context));
+            rail->addPage(dm::pages::fixtures(m_context));
+            rail->addPage(dm::pages::ports(m_context));
+        } else if (kind == "library") {
+            rail->addPage({tr("Presets"), {}, icons::fixture, m_show.presetEditor()});
+            rail->addPage({tr("Activity"), {}, icons::timeline, m_show.activityView()});
+            rail->addPage({tr("Interactions"), {}, icons::osc, m_show.interactionEditor()});
+        } else if (kind == "timelines") {
+            rail->addPage({tr("Timeline"), {}, icons::timeline, m_show.timelineEditor(&m_undo)});
+        } else if (kind == "sequences") {
+            rail->addPage({tr("Sequence"), {}, icons::timecode, m_show.sequenceEditor(&m_undo)});
+        } else {
+            rail->addPage({tr("Events"), {}, icons::log, m_show.eventView()});
+            rail->addPage({tr("Trace"), {}, icons::timeline, m_show.traceView()});
+        }
+        const auto key = dock->objectName() + "/page";
+        rail->showPage(qBound(0, m_settings.value(key, 0).toInt(), rail->pageCount() - 1));
+        dock->setProperty("railPageKey", key);
+        auto *scroll = new QScrollArea(dock);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(rail);
+        scroll->setMinimumWidth(kind == "devices" ? 280 : 245);
+        dock->setWidget(scroll);
+        addDockWidget(kind == "devices" ? Qt::LeftDockWidgetArea
+                    : kind == "trace" ? Qt::BottomDockWidgetArea : Qt::RightDockWidgetArea, dock);
+        m_panels->addAction(dock->toggleViewAction());
+        if (extra) m_extraPanels.append(kind);
+        if (floating) {
+            dock->setFloating(true);
+            dock->resize(580, 320);
+            dock->show();
+        }
+        return dock;
+    }
+
+    void saveWorkspace()
+    {
+        m_settings.setValue(QString("layout/%1").arg(m_workspace->currentIndex()), saveState());
+    }
+
+    void applyWorkspace(int index)
+    {
+        m_workspace->setCurrentIndex(index);
+        m_modes[index]->setChecked(true);
+        if (restoreState(m_settings.value(QString("layout/%1").arg(index)).toByteArray())) return;
+        for (auto *dock : {m_devices, m_library, m_trace}) dock->setFloating(false);
+        addDockWidget(Qt::LeftDockWidgetArea, m_devices);
+        addDockWidget(Qt::RightDockWidgetArea, m_library);
+        addDockWidget(Qt::BottomDockWidgetArea, m_trace);
+        m_devices->setVisible(index != 2);
+        m_library->setVisible(index != 1);
+        m_trace->setVisible(index == 1);
+        if (index == 0) resizeDocks({m_devices, m_library}, {300, 290}, Qt::Horizontal);
+        if (index == 1) resizeDocks({m_devices}, {300}, Qt::Horizontal);
+        if (index == 2) resizeDocks({m_library}, {310}, Qt::Horizontal);
+        if (index == 1) resizeDocks({m_trace}, {165}, Qt::Vertical);
+    }
+
+    void switchWorkspace(int index)
+    {
+        if (m_workspace->currentIndex() == index) return;
+        saveWorkspace();
+        applyWorkspace(index);
+    }
+
+    void updateStatus()
+    {
+        m_status->setText(m_show.simulation() ? tr("SIMULATION") : tr("●  LIVE OUTPUTS"));
+        m_status->setStyleSheet(pxs::resolve(m_show.simulation() ? "color:@warn;" : "color:@live;", pxs::current()));
+    }
+
+public:
+    static bool loadProject(const QJsonObject &object, scenario::Scenario &show)
+    {
+        if (object["format"] != "qlock-2" || !object["devices"].isObject() || !object["show"].isObject()) return false;
+        auto &devices = show.context().devices;
+        const auto previousDevices = devices.toJson();
+        show.setSimulation(true);
+        if (!devices.fromJson(object["devices"].toObject())) return false;
+        if (show.fromJson(object["show"].toObject())) return true;
+        devices.fromJson(previousDevices);
+        return false;
+    }
+
+private:
+    scenario::Scenario &m_show;
+    dm::Context &m_context;
+    QSettings m_settings;
+    QUndoStack m_undo;
+    QStackedWidget *m_workspace = nullptr;
+    QMenu *m_panels = nullptr;
+    QDockWidget *m_devices = nullptr, *m_library = nullptr, *m_trace = nullptr;
+    QLabel *m_status = nullptr;
+    QList<QAction *> m_modes;
+    QStringList m_extraPanels;
+    int m_panelCount = 0;
+};
+
+static void demo(scenario::Scenario &show)
+{
+    using namespace pxs::devices;
+    auto &devices = show.context().devices;
+    const auto portIn = devices.addEndpoint({.name = "Sensor input", .host = "127.0.0.1", .port = 9000});
+    const auto portOut = devices.addEndpoint({.name = "Local monitor", .host = "127.0.0.1", .port = 9001});
+    const auto sensor = devices.add(Device{.name = "Presence sensor", .addresses = {{"/presence"}},
+                                          .patches = {{portIn, Direction::In}}});
+    const auto output = devices.add(Device{.name = "Stage", .addresses = {{"/ambient"}, {"/welcome"}, {"/video"}, {"/atmosphere"}, {"/texture"}},
+                                           .patches = {{portOut, Direction::Out}}});
+    const auto make = [&](const QString &name, const std::string &path, double duration, int repeat) {
+        const auto id = show.addTimeline(name);
+        auto a = *show.animation(id);
+        a.duration = duration;
+        a.loop = repeat == 1 ? tl::Loop::Once : tl::Loop::Loop;
+        a.repeat = repeat == 1 ? 0 : repeat;
+        auto &track = a.tracks.emplace_back();
+        track.name = name.toStdString();
+        track.holder = output;
+        track.path = path;
+        for (const auto &[t, value] : {std::pair{0.0, 0.1}, std::pair{duration * 0.4, 0.85},
+                                      std::pair{duration * 0.7, 0.55}, std::pair{duration, 0.1}}) {
+            auto &key = track.keys.emplace_back();
+            key.t = t;
+            key.v = value;
+        }
+        show.setAnimation(id, a);
+        return id;
+    };
+    const auto ambient = make("Ambiance", "/ambient", 10, 0);
+    auto composition = *show.animation(ambient);
+    for (const auto &path : {"/atmosphere", "/texture"}) {
+        auto track = composition.tracks.front();
+        track.path = path;
+        track.name = path + 1;
+        for (auto &key : track.keys) key.v = 1.0 - key.v * (composition.tracks.size() == 1 ? 0.6 : 0.9);
+        composition.tracks.push_back(std::move(track));
+    }
+    show.setAnimation(ambient, composition);
+    const auto welcome = make("Accueil", "/welcome", 3, 3);
+    const auto video = make("Projection", "/video", 28, 1);
+    const auto settle = make("Retour au calme", "/welcome", 4, 1);
+    show.setCurrentTimeline(ambient);
+    show.setTriggers({{.name = "Présence détectée", .source = {sensor, "/presence"}, .timeline = welcome},
+                      {.name = "Accueil terminé", .timeline = settle, .completed = welcome,
+                       .graphPosition = QPointF(814, 102)}});
+    show.setTimelinePosition(ambient, {540, 0});
+    show.setTimelinePosition(welcome, {540, 102});
+    show.setTimelinePosition(video, {540, 204});
+    show.setTimelinePosition(settle, {1088, 102});
+    show.setPresets({{"Noir", {output, "/ambient"}, 0}, {"Plein feu", {output, "/welcome"}, 1}});
+
+    pxs::Sequencer::Sequence sequence;
+    sequence.name = "Conduite";
+    sequence.tracking = false;
+    pxs::Sequencer::Step opening;
+    opening.description = "Ambiance + Projection";
+    opening.actions = {{.description = "Ambiance", .timeline = ambient},
+                       {.description = "Projection", .timeline = video}};
+    sequence.steps = {opening, {.description = "Accueil", .timeline = welcome},
+                      {.snapshot = 1, .description = "Noir"}};
+    show.sequencer().add(sequence);
+}
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    app.setApplicationName("Qlock");
+    app.setOrganizationName("PixelStereo");
+    const auto arguments = app.arguments();
+    const bool test = arguments.contains("--smoke-test");
+    const int preview = arguments.indexOf("--preview");
+    if (test || preview >= 0) app.setOrganizationName("QlockPreview");
+    auto palette = pxs::graphite();
+    palette.link = QColor("#8ddcc8");
+    palette.live = QColor("#74e1bc");
+    palette.secondaryAccent = QColor("#b6a4ed");
+    palette.warn = QColor("#e6bc74");
+    pxs::apply(app, palette, R"(
+        QToolBar { padding: 4px; spacing: 5px; border: 0; background: @alternate; }
+        QLabel#wordmark { font-weight: 750; font-size: 19px; padding: 2px 14px 2px 8px; }
+        QLabel#status { font-size: 10px; font-weight: 700; padding: 0 12px; }
+        QDockWidget::title { background: @alternate; padding: 4px 8px; }
+        QHeaderView::section { padding: 4px 6px; }
+        QPushButton#go { background: @warn; color: #24211a; font-weight: 750; padding: 5px 14px; }
+        QPushButton#go:disabled { background: @button; color: @muted; }
+        QProgressBar::chunk { background: @live; }
+    )");
+
+    pxs::core::net::Loop loop;
+    pxs::LoopPump pump(loop);
+    pxs::dmx::Sender dmx;
+    pxs::devices::Devices devices(loop, "Qlock");
+    devices.setDmxSender(&dmx);
+    devices.setDmxStateSource([&dmx](quint64 id) { return dmx.state(id); });
+    dm::Context context(devices, "Qlock");
+    scenario::Scenario show(context);
+    QObject::connect(&devices, &pxs::devices::Devices::dmxChanged, &app, [&] {
+        if (!show.simulation()) dmx.submit(devices.dmxUniverses());
+    });
+    const auto refreshDmx = [&] {
+        if (show.simulation()) { dmx.stop(); return; }
+        dmx.follow(devices.dmxOutputs());
+        dmx.submit(devices.dmxUniverses());
+    };
+    QObject::connect(&devices, &pxs::devices::Devices::outputsChanged, &app, refreshDmx);
+    QObject::connect(&show, &scenario::Scenario::simulationChanged, &app, refreshDmx);
+    if (test || preview >= 0 || !Workspace::loadProject(QJsonDocument::fromJson(
+            QSettings().value("autosave").toByteArray()).object(), show))
+        demo(show);
+    if (!test && preview < 0) devices.startDiscovery();
+    Workspace workspace(show);
+    if (preview >= 0 && preview + 2 < arguments.size()) {
+        const int page = arguments[preview + 1].toInt();
+        workspace.selectWorkspace(page);
+        workspace.show();
+        if (page == 1) {
+            show.sequencer().go();
+            show.startRecording();
+            const auto trigger = show.triggers().first();
+            QTimer::singleShot(350, &app, [&, trigger] { show.simulate(trigger.source, 0.15); });
+            QTimer::singleShot(650, &app, [&, trigger] { show.simulate(trigger.source, 0.35); });
+            QTimer::singleShot(1000, &app, [&, trigger] { show.simulate(trigger.source, 1); });
+            QTimer::singleShot(1450, &app, [&] { show.stopRecording(); });
+        }
+        QTimer::singleShot(page == 1 ? 4100 : 450, &app, [&] {
+            app.exit(workspace.grab().save(arguments[preview + 2]) ? 0 : 1);
+        });
+    } else if (test) {
+        workspace.show();
+        workspace.selectWorkspace(1);
+        const auto trigger = show.triggers().first();
+        const auto background = show.currentTimeline();
+        show.transport(background, tl::Action::Play);
+        show.simulate(trigger.source, 1);
+        const bool parallel = show.animation(background)->state == tl::State::Playing
+            && show.animation(trigger.timeline)->state == tl::State::Playing
+            && show.animation(trigger.timeline)->repeat == 3;
+        const auto stored = show.toJson();
+        const bool roundTrip = show.fromJson(stored) && show.toJson() == stored;
+        QTimer::singleShot(250, &app, [&app, ok = parallel && roundTrip] { app.exit(ok ? 0 : 1); });
+    } else {
+        workspace.showMaximized();
+    }
+    return app.exec();
+}
