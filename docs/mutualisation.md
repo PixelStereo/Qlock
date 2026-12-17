@@ -3,13 +3,15 @@
 | Fonction | Couche |
 | --- | --- |
 | Déclencheurs, décisions de branchement, achèvement, concurrence et rejeu horodaté | PXS-Core `pxs-core::scenario` |
-| Horloge de cues, groupement, dossiers, dégroupement et duplication | PXS-Core `pxs-core::sequence` |
+| Horloge de cues, groupes, références, arbre de bibliothèque, comparaison et précédent de simplification | PXS-Core `pxs-core::sequence` |
 | Appareils, ports, découverte et menus de paramètres | PXS-Qt Device Manager et DeviceTargetMenu |
 | Édition du graphe, chronologie, interactions, presets et transport de répétition | PXS-Qt `pxs::scenario` |
-| Table de cues, presse-papiers, éditeur de groupes et annulation de séquence/profils | PXS-Qt `pxs::sequenceview` |
+| Table de cues, presse-papiers, rail de bibliothèque, glisser-déposer, comparaison de snapshots et progression des rappels | PXS-Qt `pxs::sequenceview` |
 | Fenêtre principale, dispositions, fichiers projet et démonstration | Qlock |
 
-NyxMap appelle désormais les fonctions communes pour le groupement et le dégroupement, les dossiers, le presse-papiers, l’annulation des définitions et profils, la saisie du timecode et le suivi de ses horloges. Son panneau reste en charge de ses snapshots et presets liés à la composition, de sa bibliothèque, de la simplification des cues et des commandes d’édition liées à ses lignes. Qlock utilise la table partagée et n’embarque pas le panneau NyxMap.
+NyxMap fournit le catalogue, les valeurs stockées et les actions de rappel à partir de sa composition. Les vues partagées affichent sa bibliothèque, ses dossiers, ses comparaisons et la progression des rappels. Le cœur calcule les références, refuse les appels circulaires, reconstruit le précédent et identifie le contenu redondant. NyxMap fournit au cœur les règles d’invalidation propres à ses médias, effets, interactions et géométries.
+
+La capture d’un snapshot et l’ajout de sa cue s’annulent ensemble. La simplification d’une cue produit un preset indépendant lorsque la source est un snapshot ou qu’un preset est référencé par plusieurs cues. Les commandes de transport conservées gardent leur effet au rappel.
 
 ## Périmètre du rejeu
 
