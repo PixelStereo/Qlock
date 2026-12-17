@@ -1,14 +1,15 @@
 cmake_minimum_required(VERSION 3.21)
 project(Qlock VERSION 0.2.0 LANGUAGES CXX)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Widgets Network)
-set(PXS_QT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pxs-qt" CACHE PATH "PXS-Qt checkout")
+set(PXS_QT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/pxs-qt" CACHE PATH "PXS-Qt checkout")
 set(PXS_CORE_BUILD_RTMIDI ON CACHE BOOL "Build the MIDI backend")
-set(PXS_CORE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../pxs-core" CACHE PATH "PXS-Core checkout")
+set(PXS_CORE_DIR "${PXS_QT_DIR}/third_party/pxs-core" CACHE PATH "PXS-Core checkout")
 add_subdirectory("${PXS_CORE_DIR}" pxs-core EXCLUDE_FROM_ALL)
 add_subdirectory("${PXS_QT_DIR}" pxs-qt EXCLUDE_FROM_ALL)
 qt_add_executable(Qlock MACOSX_BUNDLE WIN32 src/main.cpp)
 target_compile_features(Qlock PRIVATE cxx_std_20)
-target_link_libraries(Qlock PRIVATE pxs::scenario pxs::app)
+target_compile_definitions(Qlock PRIVATE QLOCK_VERSION="${PROJECT_VERSION}")
+target_link_libraries(Qlock PRIVATE pxs::appmenu pxs::scenario pxs::app)
 set_target_properties(Qlock PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER com.pixelstereo.qlock
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
@@ -17,6 +18,9 @@ install(TARGETS Qlock BUNDLE DESTINATION . RUNTIME DESTINATION bin)
 
 include(CTest)
 if(BUILD_TESTING)
+    target_compile_definitions(Qlock PRIVATE QLOCK_TESTS)
+    add_test(NAME qlock_oscquery_load COMMAND Qlock --smoke-test --oscquery-load)
+    set_tests_properties(qlock_oscquery_load PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen SKIP_RETURN_CODE 77 TIMEOUT 25)
     add_test(NAME qlock_smoke COMMAND Qlock --smoke-test)
     set_tests_properties(qlock_smoke PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
     add_executable(qlock_session test/session.cpp)

@@ -1,3 +1,4 @@
+#include <pxs/AppMenu.h>
 #include <pxs/LoopPump.h>
 #include <pxs/Scenario.h>
 #include <pxs/Theme.h>
@@ -7,6 +8,9 @@
 #include <QtWidgets>
 #include <QJsonDocument>
 #include <QSaveFile>
+#ifdef QLOCK_TESTS
+#include "../test/oscquery_load.h"
+#endif
 
 namespace dm = pxs::devicemanager;
 namespace icons = pxs::devicemanager::railicons;
@@ -16,24 +20,21 @@ namespace tl = pxs::core::timeline;
 class Workspace final : public QMainWindow
 {
 public:
-    explicit Workspace(scenario::Scenario &show)
-        : m_show(show), m_context(show.context())
+    Workspace(scenario::Scenario &show, QJsonObject empty)
+        : m_show(show), m_context(show.context()), m_empty(std::move(empty))
     {
         m_context.history.setStack(&m_undo);
         resize(1510, 900);
         setDockOptions(AllowNestedDocks | AllowTabbedDocks | GroupedDragging);
         setWindowTitle("Qlock");
+        m_saved = project();
         m_workspace = new QStackedWidget;
         m_workspace->addWidget(m_show.timelineEditor(&m_undo));
-        auto *scenario = new QSplitter(Qt::Vertical);
-        auto *composition = new QTabWidget(scenario);
+        auto *composition = new QTabWidget;
         composition->addTab(m_show.graphView(&m_undo), tr("Graph"));
         composition->addTab(m_show.interactionEditor(), tr("Rules"));
-        scenario->addWidget(composition);
-        scenario->addWidget(m_show.traceView());
-        scenario->addWidget(m_show.activityView());
-        scenario->setSizes({370, 175, 115});
-        m_workspace->addWidget(scenario);
+        composition->addTab(m_show.activityView(), tr("Running timelines"));
+        m_workspace->addWidget(composition);
         m_workspace->addWidget(m_show.sequenceEditor(&m_undo));
         setCentralWidget(m_workspace);
         createMenus();
@@ -44,11 +45,12 @@ public:
         auto *wordmark = new QLabel("Qlock");
         wordmark->setObjectName("wordmark");
         bar->addWidget(wordmark);
-        const QStringList modes{tr("Edit"), tr("Scenario"), tr("Live")};
+        const QStringList modes{tr("Timelines"), tr("Scenario"), tr("Cue list")};
         auto *group = new QActionGroup(this);
         for (int i = 0; i < modes.size(); ++i) {
             auto *action = bar->addAction(modes[i]);
             action->setCheckable(true);
+            action->setShortcut(QKeySequence(int(Qt::CTRL) | (int(Qt::Key_1) + i)));
             group->addAction(action);
             m_modes.append(action);
             connect(action, &QAction::triggered, this, [this, i] { switchWorkspace(i); });
@@ -72,9 +74,12 @@ public:
         connect(&m_show, &scenario::Scenario::simulationChanged, this, &Workspace::updateStatus);
         updateStatus();
 
+        bar->addSeparator();
         m_devices = addPanel("devices", false, false);
         m_library = addPanel("library", false, false);
         m_trace = addPanel("trace", false, false);
+        for (auto *dock : {m_devices, m_library, m_trace})
+            bar->addAction(dock->toggleViewAction());
         for (const auto &kind : m_settings.value("extraPanels").toStringList())
             addPanel(kind, false, true);
         restoreGeometry(m_settings.value("geometry").toByteArray());
@@ -107,33 +112,87 @@ private:
                                          {"show", m_show.toJson()}});
     }
 
+    void remember(const QString &path)
+    {
+        m_path = path;
+        m_saved = project();
+        if (!path.isEmpty()) m_menu->addRecentFile(path);
+        setWindowTitle((path.isEmpty() ? tr("Untitled") : QFileInfo(path).completeBaseName()) + " — Qlock");
+    }
+
+    bool save(QString path)
+    {
+        if (path.isEmpty()) {
+            path = QFileDialog::getSaveFileName(this, tr("Save Qlock project"), m_path, tr("Qlock projects (*.qlock)"));
+            if (path.isEmpty()) return false;
+            if (!path.endsWith(".qlock", Qt::CaseInsensitive)) path += ".qlock";
+        }
+        QSaveFile output(path);
+        const auto bytes = project().toJson();
+        if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit()) {
+            QMessageBox::warning(this, tr("Save project"), output.errorString());
+            return false;
+        }
+        remember(path);
+        return true;
+    }
+
+    bool canReplace()
+    {
+        if (project() == m_saved) return true;
+        const auto choice = QMessageBox::question(this, tr("Qlock"), tr("Save changes before continuing?"),
+            QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+        return choice == QMessageBox::Discard || (choice == QMessageBox::Save && save(m_path));
+    }
+
+    void openProject(const QString &path)
+    {
+        if (path.isEmpty() || !canReplace()) return;
+        QFile input(path);
+        if (!input.open(QIODevice::ReadOnly) || input.size() > 64 * 1024 * 1024
+            || !loadProject(QJsonDocument::fromJson(input.readAll()).object(), m_show)) {
+            QMessageBox::warning(this, tr("Open project"), tr("This Qlock project could not be opened."));
+            return;
+        }
+        m_undo.clear();
+        remember(path);
+    }
+
     void createMenus()
     {
-        auto *file = menuBar()->addMenu(tr("Project"));
-        auto *open = file->addAction(tr("Open…"));
-        open->setShortcut(QKeySequence::Open);
-        connect(open, &QAction::triggered, this, [this] {
-            const auto path = QFileDialog::getOpenFileName(this, tr("Open Qlock project"), {}, tr("Qlock projects (*.qlock)"));
-            if (path.isEmpty()) return;
-            QFile input(path);
-            if (!input.open(QIODevice::ReadOnly) || input.size() > 64 * 1024 * 1024
-                || !loadProject(QJsonDocument::fromJson(input.readAll()).object(), m_show)) {
-                QMessageBox::warning(this, tr("Open project"), tr("This Qlock project could not be opened."));
-                return;
-            }
+        m_menu = new pxs::AppMenu({"Qlock", "PixelStereo/Qlock", qApp->applicationVersion()}, menuBar(), this);
+        m_menu->setDocumentOpen(true);
+        connect(m_menu, &pxs::AppMenu::newRequested, this, [this] {
+            if (!canReplace() || !loadProject(m_empty, m_show)) return;
             m_undo.clear();
-            setWindowTitle(QFileInfo(path).completeBaseName() + " — Qlock");
+            remember({});
+            switchWorkspace(0);
         });
-        auto *save = file->addAction(tr("Save as…"));
-        save->setShortcut(QKeySequence::Save);
-        connect(save, &QAction::triggered, this, [this] {
-            auto path = QFileDialog::getSaveFileName(this, tr("Save Qlock project"), {}, tr("Qlock projects (*.qlock)"));
-            if (path.isEmpty()) return;
-            if (!path.endsWith(".qlock", Qt::CaseInsensitive)) path += ".qlock";
-            QSaveFile output(path);
-            const auto bytes = project().toJson();
-            if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size() || !output.commit())
-                QMessageBox::warning(this, tr("Save project"), output.errorString());
+        connect(m_menu, &pxs::AppMenu::openRequested, this, [this] {
+            openProject(QFileDialog::getOpenFileName(this, tr("Open Qlock project"), {}, tr("Qlock projects (*.qlock)")));
+        });
+        connect(m_menu, &pxs::AppMenu::openRecentRequested, this, &Workspace::openProject);
+        connect(m_menu, &pxs::AppMenu::saveRequested, this, [this] { save(m_path); });
+        connect(m_menu, &pxs::AppMenu::saveAsRequested, this, [this] { save({}); });
+        connect(m_menu, &pxs::AppMenu::closeRequested, this, &Workspace::close);
+        connect(m_menu, &pxs::AppMenu::settingsRequested, this, [this] {
+            QDialog dialog(this);
+            dialog.setWindowTitle(tr("Qlock Settings"));
+            QVBoxLayout layout(&dialog);
+            QCheckBox discover(tr("Discover OSCQuery servers at startup"));
+            discover.setChecked(m_settings.value("discover", true).toBool());
+            QCheckBox restore(tr("Restore the last session at startup"));
+            restore.setChecked(m_settings.value("restore", true).toBool());
+            layout.addWidget(&discover);
+            layout.addWidget(&restore);
+            QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+            layout.addWidget(&buttons);
+            connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+            connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+            if (dialog.exec() == QDialog::Accepted) {
+                m_settings.setValue("discover", discover.isChecked());
+                m_settings.setValue("restore", restore.isChecked());
+            }
         });
         auto *edit = menuBar()->addMenu(tr("Edit"));
         auto *undo = m_undo.createUndoAction(this, tr("Undo"));
@@ -170,7 +229,6 @@ private:
         auto *rail = new dm::Manager(m_context, dock);
         rail->setCompact(true);
         if (kind == "devices") {
-            rail->addPage({tr("Parameters"), tr("Search declared and discovered parameters"), icons::ports, m_show.parameterView()});
             rail->addPage(dm::pages::osc(m_context));
             rail->addPage(dm::pages::oscQuery(m_context));
             rail->addPage(dm::pages::midi(m_context));
@@ -212,24 +270,21 @@ private:
 
     void saveWorkspace()
     {
-        m_settings.setValue(QString("layout/%1").arg(m_workspace->currentIndex()), saveState());
+        m_settings.setValue(QString("workspaceLayout/%1").arg(m_workspace->currentIndex()), saveState());
     }
 
     void applyWorkspace(int index)
     {
         m_workspace->setCurrentIndex(index);
         m_modes[index]->setChecked(true);
-        if (restoreState(m_settings.value(QString("layout/%1").arg(index)).toByteArray())) return;
+        if (restoreState(m_settings.value(QString("workspaceLayout/%1").arg(index)).toByteArray())) return;
         for (auto *dock : {m_devices, m_library, m_trace}) dock->setFloating(false);
         addDockWidget(Qt::LeftDockWidgetArea, m_devices);
         addDockWidget(Qt::RightDockWidgetArea, m_library);
         addDockWidget(Qt::BottomDockWidgetArea, m_trace);
-        m_devices->setVisible(index != 2);
-        m_library->setVisible(index != 1);
+        m_devices->hide();
+        m_library->hide();
         m_trace->setVisible(index == 1);
-        if (index == 0) resizeDocks({m_devices, m_library}, {300, 290}, Qt::Horizontal);
-        if (index == 1) resizeDocks({m_devices}, {300}, Qt::Horizontal);
-        if (index == 2) resizeDocks({m_library}, {310}, Qt::Horizontal);
         if (index == 1) resizeDocks({m_trace}, {165}, Qt::Vertical);
     }
 
@@ -262,6 +317,10 @@ public:
 private:
     scenario::Scenario &m_show;
     dm::Context &m_context;
+    QJsonObject m_empty;
+    QJsonDocument m_saved;
+    QString m_path;
+    pxs::AppMenu *m_menu = nullptr;
     QSettings m_settings;
     QUndoStack m_undo;
     QStackedWidget *m_workspace = nullptr;
@@ -340,6 +399,7 @@ static void demo(scenario::Scenario &show)
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    app.setApplicationVersion(QLOCK_VERSION);
     app.setApplicationName("Qlock");
     app.setOrganizationName("PixelStereo");
     const auto arguments = app.arguments();
@@ -380,11 +440,15 @@ int main(int argc, char **argv)
     };
     QObject::connect(&devices, &pxs::devices::Devices::outputsChanged, &app, refreshDmx);
     QObject::connect(&show, &scenario::Scenario::simulationChanged, &app, refreshDmx);
-    if (test || preview >= 0 || !Workspace::loadProject(QJsonDocument::fromJson(
-            QSettings().value("autosave").toByteArray()).object(), show))
+    const QJsonObject empty{{"format", "qlock-2"}, {"devices", devices.toJson()}, {"show", show.toJson()}};
+    const QSettings settings;
+    if (test || preview >= 0 || !settings.contains("autosave"))
         demo(show);
-    if (!test && preview < 0) devices.startDiscovery();
-    Workspace workspace(show);
+    else if (settings.value("restore", true).toBool())
+        Workspace::loadProject(QJsonDocument::fromJson(settings.value("autosave").toByteArray()).object(), show);
+    Workspace workspace(show, empty);
+    if (!test && preview < 0 && settings.value("discover", true).toBool())
+        QTimer::singleShot(250, &devices, &pxs::devices::Devices::startDiscovery);
     if (preview >= 0 && preview + 2 < arguments.size()) {
         const int page = arguments[preview + 1].toInt();
         workspace.selectWorkspace(page);
@@ -403,6 +467,9 @@ int main(int argc, char **argv)
         });
     } else if (test) {
         workspace.show();
+#ifdef QLOCK_TESTS
+        if (arguments.contains("--oscquery-load")) return runNamespaceTest(app, devices);
+#endif
         workspace.selectWorkspace(1);
         const auto trigger = show.triggers().first();
         const auto background = show.currentTimeline();
