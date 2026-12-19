@@ -44,7 +44,10 @@ int main(int argc, char **argv)
     key.t = 0.02;
     key.v = 0.5;
     show.setAnimation(id, definition);
-    show.setTriggers({{.name = "Welcome", .source = {sensor, "/presence"}, .timeline = id}});
+    show.saveVariable({.name = "Presence", .source = {sensor, "/presence"}, .mapping = true,
+                       .inputHigh = 2, .outputHigh = 1.5});
+    const pxs::scenario::Address variable{pxs::scenario::VariableHolder, QString::number(show.variables().first().id)};
+    show.setTriggers({{.name = "Welcome", .source = variable, .timeline = id}});
     show.startRecording();
 
     const auto presence = QByteArray::fromHex("2f70726573656e63650000002c6600003f800000");
@@ -60,14 +63,14 @@ int main(int argc, char **argv)
     });
     QTimer::singleShot(300, &app, [&] {
         show.stopRecording();
-        if (show.recordedSamples() != 1 || packets != 0) { app.exit(1); return; }
+        if (show.recordedSamples() != 1 || packets != 0 || show.value(variable) != 0.75) { app.exit(1); return; }
         show.setSimulation(false);
         if (source.writeDatagram(presence, QHostAddress::LocalHost, inputPort) != presence.size())
             app.exit(1);
     });
     QTimer::singleShot(850, &app, [&] {
         const auto *state = show.animation(id);
-        const bool finished = !show.runs().isEmpty() && show.runs().last().end > show.runs().last().start
+        const bool finished = show.value(variable) == 0.75 && !show.runs().isEmpty() && show.runs().last().end > show.runs().last().start
             && state->state == pxs::core::timeline::State::Stopped && show.runs().last().passes == 3;
         if (packets != 3 || !finished) {
             std::cerr << "Expected one OSC event per pass across three passes; packets=" << packets

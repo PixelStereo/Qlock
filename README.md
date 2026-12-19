@@ -1,41 +1,47 @@
+<div align="center">
+
+<img src="resources/qlock.svg" alt="" width="180">
+
 # Qlock
 
-Qlock compose et joue des scénarios audiovisuels avec timelines, cues, presets, capteurs et branches simultanées. Le dépôt assemble les composants partagés de PXS-Qt.
+**Run interactive audiovisual shows.**
 
-## Compiler
+Build timelines, respond to live inputs, and see what your show is waiting for.
 
-Qt 6.5+, CMake 3.21+ et un compilateur C++20. Initialiser les dépendances avec `git submodule update --init --recursive`. Qlock utilise `pxs::scenario` pour les vues et l’adaptation Qt, et `pxs-core::scenario` pour le graphe et le flux horodaté.
+[**Download Qlock**](https://github.com/PixelStereo/Qlock/releases) · [Changelog](CHANGELOG.md)
+
+[![Latest release](https://img.shields.io/github/v/release/PixelStereo/Qlock?include_prereleases&style=flat-square&label=release&color=74e1bc)](https://github.com/PixelStereo/Qlock/releases)
+
+</div>
+
+![Qlock scenario workspace with connected rules and timelines](docs/qlock-scenario.png)
+
+## From setup to showtime
+
+| Workspace | What you can do |
+| --- | --- |
+| **Timelines** | Animate device parameters, schedule events, and loop sections. |
+| **Scenario** | Map OSC, MIDI, or DMX inputs to variables. Use rules to start timelines together, replace them, or wait for them to finish. |
+| **Cue list** | Run cues with **GO**, recall presets, and follow timecode. In **Scenario → Live**, see what's playing, queued, or waiting for a trigger. |
+
+## Get started
+
+1. Download the build for your platform from [GitHub Releases](https://github.com/PixelStereo/Qlock/releases).
+2. Open **Device Manager → OSCQuery** and select a device. You can also add one by entering its host and OSCQuery port.
+3. In **Timelines**, add a track and choose a device parameter. Save a preset from **Library → Presets** to recall a set of values later.
+4. Rehearse in **Simulation** to preview your show locally. Turn off **Simulation** when you're ready to send live output.
+
+Projects are saved as `.qlock` files and open in Simulation.
+
+<details>
+<summary>Build from source</summary>
+
+Requires Qt 6.5+, CMake 3.21+, and a C++20 compiler.
 
 ```sh
+git submodule update --init --recursive
 ./build.sh
-open build/qlock/Qlock.app
-ctest --test-dir build/qlock --output-on-failure
+ctest --test-dir build/qlock -R '^qlock_' --output-on-failure
 ```
 
-Le script accepte `-DPXS_QT_DIR=/chemin/vers/pxs-qt` et `-DPXS_CORE_DIR=/chemin/vers/pxs-core`.
-
-## Composer et jouer
-
-- **Édition** ouvre l’éditeur de timelines partagé. Ajoutez une timeline et ses pistes, sélectionnez les cibles dans les menus du Device Manager, puis placez des clés ou des événements. Le transport propose une lecture, une boucle, ou un aller-retour, avec un nombre de passages ou ∞.
-- **Scénario** ouvre le graphe éditable, les règles, la trace et les timelines actives. Créez une règle ou une timeline, déplacez les nœuds, puis tirez un port de sortie vers un autre nœud. Un lien de timeline vers règle déclenche à la fin naturelle de cette timeline. Une fin peut revenir vers une timeline précédente. Une interaction route une valeur ou lance une timeline au franchissement d’un seuil à la hausse ou à la baisse. La règle peut être limitée à la durée d’une autre timeline. Elle peut jouer en parallèle, remplacer une timeline ou attendre sa fin. Un nouveau signal peut être ignoré, relancer la branche ou mettre un lancement en attente.
-- **Régie** utilise le même projet. Le menu Edit cues propose le presse-papiers, les groupes simultanés et les groupes à un GO par cue. Une source d’horloge et le timecode de chaque cue se règlent depuis la table et l’inspecteur. Les cues peuvent piloter une timeline, rappeler une valeur de preset ou lancer plusieurs timelines ensemble. Le séquenceur partagé gère GO, les attentes et l’enchaînement automatique.
-- **Panneaux** ouvre d’autres instances du Device Manager, de la bibliothèque, de la répétition ou des éditeurs. Déplacez un panneau par sa barre de titre pour l’ancrer ou le détacher. Chaque espace retient sa disposition.
-- **File** crée, ouvre et enregistre des fichiers `.qlock`. Le projet courant et les espaces sont également mémorisés à la fermeture. Un projet s’ouvre en simulation.
-
-### Démonstration
-
-Ouvrir **File → Open demo**. En Régie, le premier GO lance Ambiance en boucle et Projection en parallèle. Dans Scénario, ouvrez l’onglet Rules, sélectionnez « Présence détectée », puis **Simulate input** avec une valeur de 1. Accueil se lance pour trois passages pendant que les autres timelines continuent. L’événement ambré de la trace ouvre son explication. La fin d’Accueil déclenche Retour au calme. Dans Répétition, **Record session** enregistre les entrées numériques de tous les capteurs, même avec les sorties simulées, **Stop capture** termine l’enregistrement et **Replay session** réinjecte les valeurs avec leur espacement d’origine. Le rejeu force les sorties en simulation et fonctionne avec les règles actuellement éditées. La dernière capture fait partie du fichier projet.
-
-Pour essayer sur le réseau, désactivez la simulation. La démo reçoit `/presence` sur UDP 9000 et vise `127.0.0.1:9001`. Les cibles sont visibles dans le Device Manager. Pour deux pistes actives qui écrivent en continu sur la même cible, la timeline créée en dernier a la priorité et la trace signale le partage de cible. Les événements ponctuels sont envoyés à leur échéance.
-
-## Design et mutualisation
-
-- Captures Qt [Édition](docs/qlock-edit.png), [Scénario](docs/qlock-scenario.png), [Régie](docs/qlock-live.png).
-- [Maquettes et choix UX](docs/scenario-ux.md).
-- [Audit du séquenceur de NyxMap et limites actuelles](docs/mutualisation.md).
-
-## Repères
-
-**Timelines**, **Scenario** et **Cue list** sont accessibles avec ⌘1, ⌘2 et ⌘3 (Ctrl sous Windows et Linux). Pour connecter une piste, cliquer sur sa cible. Pour connecter un capteur, ouvrir **Scenario → Rules** et choisir sa source. La barre du haut permet d’afficher les appareils, la bibliothèque et la répétition à la demande.
-
-**Settings** permet de désactiver la découverte OSCQuery ou la restauration de session au démarrage. Les mises à jour sont vérifiées auprès des versions publiées sur GitHub.
+</details>

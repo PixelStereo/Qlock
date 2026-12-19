@@ -8,6 +8,7 @@
 #include <QtWidgets>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include "logo.hpp"
 #ifdef QLOCK_TESTS
 #include "../test/oscquery_load.h"
 #endif
@@ -18,6 +19,7 @@ namespace scenario = pxs::scenario;
 namespace tl = pxs::core::timeline;
 
 static void demo(scenario::Scenario &show);
+static void krumbDemo(scenario::Scenario &show, const QString &host, quint16 port);
 
 class Workspace final : public QMainWindow
 {
@@ -37,7 +39,8 @@ public:
         auto *composition = new QTabWidget;
         composition->addTab(m_show.graphView(&m_undo), tr("Graph"));
         composition->addTab(m_show.interactionEditor(), tr("Rules"));
-        composition->addTab(m_show.activityView(), tr("Running timelines"));
+        composition->addTab(m_show.activityView(), tr("Live"));
+        composition->addTab(m_show.variablesView(), tr("Variables"));
         m_workspace->addWidget(composition);
         editing->addWidget(startPage(composition));
         const auto updateEditor = [this, editing] {
@@ -53,6 +56,9 @@ public:
         auto *bar = addToolBar(tr("Workspace"));
         bar->setObjectName("workspace-toolbar");
         bar->setMovable(false);
+        auto *mark = new QLabel;
+        mark->setPixmap(app::appIconPixmap(30));
+        bar->addWidget(mark);
         auto *wordmark = new QLabel("Qlock");
         wordmark->setObjectName("wordmark");
         bar->addWidget(wordmark);
@@ -153,7 +159,31 @@ private:
         });
         connect(action(tr("Explore the demo"), tr("Try a presence sensor and simultaneous timelines in simulation.")),
                 &QPushButton::clicked, this, &Workspace::openDemo);
+        connect(action(tr("Open Krumb example"), tr("Drive Krumb over OSCQuery with cues, presets and a mapped OSC input.")),
+                &QPushButton::clicked, this, &Workspace::openKrumbDemo);
         return page;
+    }
+
+    void openKrumbDemo()
+    {
+        bool accepted;
+        const auto text = QInputDialog::getText(this, tr("Krumb OSCQuery"),
+            tr("Enter the OSCQuery host and port shown by Krumb, for example 127.0.0.1:49152."),
+            QLineEdit::Normal, m_settings.value("krumbEndpoint").toString(), &accepted).trimmed();
+        if (!accepted) return;
+        const QUrl endpoint(text.contains("://") ? text : QStringLiteral("http://") + text, QUrl::StrictMode);
+        if (!endpoint.isValid() || endpoint.scheme() != "http" || endpoint.host().isEmpty()
+            || endpoint.port() <= 0 || !endpoint.userInfo().isEmpty()
+            || (!endpoint.path().isEmpty() && endpoint.path() != "/") || endpoint.hasQuery() || endpoint.hasFragment()) {
+            QMessageBox::warning(this, tr("Krumb OSCQuery"), tr("Enter an OSCQuery host and port."));
+            return;
+        }
+        if (!canReplace() || !loadProject(m_empty, m_show)) return;
+        krumbDemo(m_show, endpoint.host(), quint16(endpoint.port()));
+        m_settings.setValue("krumbEndpoint", text);
+        m_undo.clear();
+        remember({});
+        switchWorkspace(2);
     }
 
     void openDemo()
@@ -167,7 +197,7 @@ private:
 
     QJsonDocument project() const
     {
-        return QJsonDocument(QJsonObject{{"format", "qlock-2"}, {"devices", m_context.devices.toJson()},
+        return QJsonDocument(QJsonObject{{"format", "qlock-3"}, {"devices", m_context.devices.toJson()},
                                          {"show", m_show.toJson()}});
     }
 
@@ -221,7 +251,18 @@ private:
     {
         m_menu = new pxs::AppMenu({"Qlock", "PixelStereo/Qlock", qApp->applicationVersion()}, menuBar(), this);
         m_menu->setDocumentOpen(true);
+        auto *about = m_menu->appMenu()->addAction(tr("About Qlock"), this, [this] {
+            QMessageBox box(this);
+            box.setWindowTitle(tr("About Qlock"));
+            box.setIconPixmap(app::appIconPixmap(128));
+            box.setText(tr("<b>Qlock %1</b>").arg(qApp->applicationVersion()));
+            box.setInformativeText(tr("Compose and play audiovisual scenarios on a time base: timelines, cues, "
+                                      "presets and sensors.\n\nPixelStereo · github.com/PixelStereo/Qlock"));
+            box.exec();
+        });
+        about->setMenuRole(QAction::AboutRole);
         connect(m_menu->fileMenu()->addAction(tr("Open demo")), &QAction::triggered, this, &Workspace::openDemo);
+        connect(m_menu->fileMenu()->addAction(tr("Open Krumb example")), &QAction::triggered, this, &Workspace::openKrumbDemo);
         connect(m_menu, &pxs::AppMenu::newRequested, this, [this] {
             if (!canReplace() || !loadProject(m_empty, m_show)) return;
             m_undo.clear();
@@ -262,7 +303,7 @@ private:
         edit->addActions({undo, redo});
 
         m_panels = menuBar()->addMenu(tr("Panels"));
-        for (const auto &kind : {QString("devices"), QString("library"), QString("trace"), QString("timelines"), QString("sequences")}) {
+        for (const auto &kind : {QString("devices"), QString("library"), QString("trace"), QString("timelines"), QString("variables"), QString("sequences")}) {
             connect(m_panels->addAction(tr("New %1 panel").arg(panelTitle(kind))), &QAction::triggered, this,
                     [this, kind] { addPanel(kind, true, true); });
         }
@@ -278,6 +319,7 @@ private:
         if (kind == "devices") return tr("Device Manager");
         if (kind == "library") return tr("Library");
         if (kind == "timelines") return tr("Timelines");
+        if (kind == "variables") return tr("Variables");
         if (kind == "sequences") return tr("Sequences");
         return tr("Rehearsal");
     }
@@ -299,8 +341,13 @@ private:
             rail->addPage({tr("Presets"), {}, icons::fixture, m_show.presetEditor()});
             rail->addPage({tr("Activity"), {}, icons::timeline, m_show.activityView()});
             rail->addPage({tr("Interactions"), {}, icons::osc, m_show.interactionEditor()});
+            rail->addPage({tr("Variables"), {}, icons::osc, m_show.variablesView()});
+            rail->addPage({tr("Timelines"), {}, icons::timeline, m_show.timelineList(&m_undo)});
         } else if (kind == "timelines") {
+            rail->addPage({tr("All timelines"), {}, icons::timeline, m_show.timelineList(&m_undo)});
             rail->addPage({tr("Timeline"), {}, icons::timeline, m_show.timelineEditor(&m_undo)});
+        } else if (kind == "variables") {
+            rail->addPage({tr("Variables"), {}, icons::osc, m_show.variablesView()});
         } else if (kind == "sequences") {
             rail->addPage({tr("Sequence"), {}, icons::timecode, m_show.sequenceEditor(&m_undo)});
         } else {
@@ -364,14 +411,14 @@ private:
 public:
     static bool loadProject(const QJsonObject &object, scenario::Scenario &show)
     {
-        if (object["format"] != "qlock-2" || !object["devices"].isObject() || !object["show"].isObject()) return false;
-        auto &devices = show.context().devices;
-        const auto previousDevices = devices.toJson();
-        show.setSimulation(true);
-        if (!devices.fromJson(object["devices"].toObject())) return false;
-        if (show.fromJson(object["show"].toObject())) return true;
-        devices.fromJson(previousDevices);
-        return false;
+        if (object["format"] != "qlock-3" || !object["devices"].isObject() || !object["show"].isObject()) return false;
+        const auto deviceState = object["devices"].toObject();
+        pxs::core::device::Registry validation;
+        if (!validation.fromJson(QJsonDocument(deviceState).toJson(QJsonDocument::Compact).toStdString())) return false;
+        return show.fromJson(object["show"].toObject(), [&] {
+            show.setSimulation(true);
+            return show.context().devices.fromJson(deviceState);
+        });
     }
 
 private:
@@ -435,14 +482,17 @@ static void demo(scenario::Scenario &show)
     const auto video = make("Projection", "/video", 28, 1);
     const auto settle = make("Retour au calme", "/welcome", 4, 1);
     show.setCurrentTimeline(ambient);
-    show.setTriggers({{.name = "Présence détectée", .source = {sensor, "/presence"}, .timeline = welcome},
+    show.saveVariable({.name = "Présence", .source = {sensor, "/presence"}, .mapping = true, .inputHigh = 127});
+    const scenario::Address presence{scenario::VariableHolder, QString::number(show.variables().first().id)};
+    show.setTriggers({{.name = "Présence détectée", .source = presence, .timeline = welcome},
                       {.name = "Accueil terminé", .timeline = settle, .completed = welcome,
                        .graphPosition = QPointF(814, 102)}});
     show.setTimelinePosition(ambient, {540, 0});
     show.setTimelinePosition(welcome, {540, 102});
     show.setTimelinePosition(video, {540, 204});
     show.setTimelinePosition(settle, {1088, 102});
-    show.setPresets({{"Noir", {output, "/ambient"}, 0}, {"Plein feu", {output, "/welcome"}, 1}});
+    show.setPresets({{"Noir", scenario::Preset::Scope::Custom, {{{output, "/ambient"}, 0}}},
+                     {"Plein feu", scenario::Preset::Scope::Custom, {{{output, "/welcome"}, 1}}}});
 
     pxs::Sequencer::Sequence sequence;
     sequence.name = "Conduite";
@@ -456,12 +506,73 @@ static void demo(scenario::Scenario &show)
     show.sequencer().add(sequence);
 }
 
+static void krumbDemo(scenario::Scenario &show, const QString &host, quint16 port)
+{
+    using namespace pxs::devices;
+    auto &devices = show.context().devices;
+    const auto krumb = devices.addOscQuery(host, port);
+    const auto input = devices.addEndpoint({.name = "Krumb example control", .host = "127.0.0.1", .port = 9010});
+    const auto controller = devices.add(Device{.name = "Krumb example controller",
+        .addresses = {{"/qlock/energy"}, {"/qlock/accent"}}, .patches = {{input, Direction::In}}});
+    show.saveVariable({.name = "Energy", .source = {controller, "/qlock/energy"}, .mapping = true,
+                       .inputHigh = 127, .outputHigh = 12, .smoothing = 140});
+    show.saveVariable({.name = "Accent", .source = {controller, "/qlock/accent"}, .mapping = true,
+                       .inputHigh = 127});
+    const auto variable = [&show](int index) {
+        return scenario::Address{scenario::VariableHolder, QString::number(show.variables().at(index).id)};
+    };
+    const auto make = [&](const QString &name, const std::string &path, double duration,
+                          std::initializer_list<std::pair<double, double>> points) {
+        const auto id = show.addTimeline(name);
+        auto animation = *show.animation(id);
+        animation.duration = duration;
+        auto &track = animation.tracks.emplace_back();
+        track.name = name.toStdString();
+        track.holder = krumb;
+        track.path = path;
+        for (const auto &[time, value] : points) {
+            auto &key = track.keys.emplace_back();
+            key.t = time;
+            key.v = value;
+        }
+        show.setAnimation(id, animation);
+        return id;
+    };
+    const auto drift = make("Position drift", "/grain/position", 12, {{0, 0.2}, {6, 0.75}, {12, 0.2}});
+    const auto accent = make("Octave accent", "/pitch/pitch", 3, {{0, 1}, {0.6, 2}, {3, 1}});
+    show.setTimelinePosition(drift, {540, 0});
+    show.setTimelinePosition(accent, {540, 110});
+    show.setCurrentTimeline(drift);
+    show.setTriggers({{.name = "Energy sets density", .source = variable(0), .target = {krumb, "/play/density"}},
+                      {.name = "Accent crosses 0.65", .source = variable(1), .timeline = accent}});
+    show.setPresets({
+        {"Quiet texture", scenario::Preset::Scope::Custom, {{{krumb, "/output/gain"}, 0.08},
+            {{krumb, "/play/density"}, 4}, {{krumb, "/pitch/pitch"}, 1}, {{krumb, "/play/continuous"}, 1}}},
+        {"Mute", scenario::Preset::Scope::Custom, {{{krumb, "/output/gain"}, 0}, {{krumb, "/play/continuous"}, 0}}}
+    });
+
+    pxs::Sequencer::Sequence sequence;
+    sequence.name = "Krumb · Texture and accent";
+    sequence.tracking = false;
+    sequence.steps = {
+        {.snapshot = 1, .description = "Prepare quiet texture"},
+        {.description = "Loop position drift", .timeline = drift, .loop = tl::Loop::Loop},
+        {.description = "Play octave accent", .timeline = accent, .loop = tl::Loop::Once},
+        {.description = "Stop and mute", .actions = {
+            {.description = "Stop position drift", .timeline = drift, .action = tl::Action::Stop},
+            {.description = "Stop accent", .timeline = accent, .action = tl::Action::Stop},
+            {.snapshot = 2, .description = "Mute Krumb"}}}
+    };
+    show.sequencer().setCurrent(show.sequencer().add(std::move(sequence)));
+}
+
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
     app.setApplicationVersion(QLOCK_VERSION);
     app.setApplicationName("Qlock");
     app.setOrganizationName("PixelStereo");
+    app.setWindowIcon(app::appIcon());
     const auto arguments = app.arguments();
     const bool test = arguments.contains("--smoke-test");
     const int preview = arguments.indexOf("--preview");
@@ -502,7 +613,7 @@ int main(int argc, char **argv)
     };
     QObject::connect(&devices, &pxs::devices::Devices::outputsChanged, &app, refreshDmx);
     QObject::connect(&show, &scenario::Scenario::simulationChanged, &app, refreshDmx);
-    const QJsonObject empty{{"format", "qlock-2"}, {"devices", devices.toJson()}, {"show", show.toJson()}};
+    const QJsonObject empty{{"format", "qlock-3"}, {"devices", devices.toJson()}, {"show", show.toJson()}};
     const QSettings settings;
     if (test || (preview >= 0 && arguments.value(preview + 1) != "start"))
         demo(show);
@@ -518,10 +629,10 @@ int main(int argc, char **argv)
         if (page == 1) {
             show.sequencer().go();
             show.startRecording();
-            const auto trigger = show.triggers().first();
-            QTimer::singleShot(350, &app, [&, trigger] { show.simulate(trigger.source, 0.15); });
-            QTimer::singleShot(650, &app, [&, trigger] { show.simulate(trigger.source, 0.35); });
-            QTimer::singleShot(1000, &app, [&, trigger] { show.simulate(trigger.source, 1); });
+            const auto source = show.variables().first().source;
+            QTimer::singleShot(350, &app, [&, source] { show.simulate(source, 19); });
+            QTimer::singleShot(650, &app, [&, source] { show.simulate(source, 44); });
+            QTimer::singleShot(1000, &app, [&, source] { show.simulate(source, 127); });
             QTimer::singleShot(1450, &app, [&] { show.stopRecording(); });
         }
         QTimer::singleShot(page == 1 ? 4100 : 450, &app, [&] {
@@ -536,15 +647,57 @@ int main(int argc, char **argv)
         const auto trigger = show.triggers().first();
         const auto background = show.currentTimeline();
         show.transport(background, tl::Action::Play);
-        show.simulate(trigger.source, 1);
+        show.simulate(show.variables().first().source, 32);
+        const bool below = show.animation(trigger.timeline)->state == tl::State::Stopped
+            && show.value(trigger.source) == 32.0 / 127;
+        show.simulate(show.variables().first().source, 127);
         const bool parallel = show.animation(background)->state == tl::State::Playing
             && show.animation(trigger.timeline)->state == tl::State::Playing
             && show.animation(trigger.timeline)->repeat == 3;
+        auto animation = *show.animation(background);
+        auto &track = animation.tracks.emplace_back();
+        track.name = "Variable target";
+        track.holder = scenario::VariableHolder;
+        track.path = trigger.source.path.toStdString();
+        show.setAnimation(background, animation);
+        auto sequence = show.sequencer().sequence(0);
+        sequence.clockLayer = scenario::TimelineHolder;
+        sequence.clockParam = std::to_string(trigger.timeline) + "/position";
+        show.sequencer().setSequence(0, std::move(sequence));
         const auto stored = show.toJson();
         const bool roundTrip = show.fromJson(stored) && show.toJson() == stored;
+        const bool preset = show.recall(0) && show.value(show.presets().first().entries.first().target) == 0;
+        show.removeTimeline(trigger.timeline);
+        const bool deleted = !show.animation(trigger.timeline) && show.timelines().size() == 3
+            && show.triggers().isEmpty() && show.sequencer().sequence(0).steps[1].timeline == 0
+            && show.sequencer().sequence(0).clockParam.empty();
         const bool blank = Workspace::loadProject(empty, show) && show.timelines().empty()
-            && show.triggers().isEmpty() && show.simulation();
-        QTimer::singleShot(250, &app, [&app, ok = parallel && roundTrip && blank] { app.exit(ok ? 0 : 1); });
+            && show.triggers().isEmpty() && show.variables().isEmpty() && show.simulation();
+        krumbDemo(show, "127.0.0.1", 1);
+        const auto densityRule = show.triggers().first();
+        const auto accentRule = show.triggers().last();
+        const auto drift = show.currentTimeline();
+        const auto example = show.toJson();
+        const bool exampleRoundTrip = show.fromJson(example) && show.toJson() == example;
+        auto &cues = show.sequencer();
+        const bool sequenceStarted = cues.goWithoutTiming() && cues.goWithoutTiming()
+            && show.animation(drift)->state == tl::State::Playing;
+        auto invalidProject = empty;
+        invalidProject["show"] = QJsonObject{};
+        const bool rejectedWithoutStopping = !Workspace::loadProject(invalidProject, show)
+            && show.animation(drift)->state == tl::State::Playing && show.toJson() == example;
+        show.simulate(show.variables().first().source, 127);
+        show.simulate(show.variables().last().source, 127);
+        const bool exampleResponds = show.value(densityRule.target) == 12
+            && show.animation(accentRule.timeline)->state == tl::State::Playing;
+        const bool sequenceStopped = cues.goWithoutTiming() && cues.goWithoutTiming()
+            && show.animation(drift)->state == tl::State::Stopped
+            && show.animation(accentRule.timeline)->state == tl::State::Stopped
+            && show.value({densityRule.target.device, "/output/gain"}) == 0;
+        QTimer::singleShot(250, &app, [&app, ok = below && parallel && roundTrip && preset && deleted && blank
+                && exampleRoundTrip && sequenceStarted && rejectedWithoutStopping && exampleResponds && sequenceStopped] {
+            app.exit(ok ? 0 : 1);
+        });
     } else {
         workspace.showMaximized();
     }
