@@ -15,7 +15,7 @@ Le périmètre corrigé est le chemin d’exécution de Qlock sous Linux. Pour u
 | OSCQontrol (anciennement Kadran) | 2bf3473 | Le manifeste Flutter référence pxs-flutter 31a8b1b et pxs-core 383d7f8. Les tests de Qlock ne couvrent pas cette application. |
 | OSC---MIDI | 25fc0a159 | Utilise toujours pxs-qt f6928bbf6. |
 
-Les références de Max4Live, OMTCam, LiveOSCQuery, pxs-faust, pxs-av et pxs-texshare concordent avec l’annexe initiale. Seul Synop reste inaccessible parmi les dépôts de l’annexe.
+Les références de Max4Live, OMTCam, LiveOSCQuery, pxs-faust, pxs-av et pxs-texshare concordent avec l’annexe initiale. Synop, cité dans l’audit initial, n’existe plus et sort du périmètre de validation.
 
 ## Ce qui change
 
