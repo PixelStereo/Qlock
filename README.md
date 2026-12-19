@@ -22,7 +22,8 @@ Build timelines, respond to live inputs, and see what your show is waiting for.
 | --- | --- |
 | **Timelines** | Animate device parameters, schedule events, and loop sections. |
 | **Scenario** | Map OSC, MIDI, or DMX inputs to variables. Use rules to start timelines together, replace them, or wait for them to finish. |
-| **Cue list** | Run cues with **GO**, recall presets, and follow timecode. In **Scenario → Live**, see what's playing, queued, or waiting for a trigger. |
+| **Cue list** | Group cues into sections, check holds and weights, and follow timecode. |
+| **Run show** | See what’s playing, check what each rule is waiting for, and press **GO** to fire the next cue. |
 
 ## Get started
 
