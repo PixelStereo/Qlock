@@ -8,13 +8,14 @@ Le périmètre corrigé est le chemin d’exécution de Qlock sous Linux. Pour u
 | --- | --- | --- |
 | pxs-core | 4be6487 | CI de branche réussie. Le graphe et les helpers de séquence audités sont inchangés depuis c9e7fcf. |
 | pxs-qt main | 9292087 | Référence 4be6487. CI globale en échec, cinq tâches réussies et macOS annulé dans la [tentative consultée](https://github.com/PixelStereo/pxs-qt/actions/runs/50266984662). |
-| Qlock | 90d5ec7 | CI de branche réussie. Le projet utilise pxs-qt 5a3e5e9, avec variables et presets à plusieurs valeurs. Les corrections locales partent de d75e9b8, qui corrige les avertissements de compilation sur cette branche. |
+| Qlock (anciennement OSCQlock) | 90d5ec7 | CI de branche réussie. Le projet utilise pxs-qt 5a3e5e9, avec variables et presets à plusieurs valeurs. Les corrections locales partent de d75e9b8, qui corrige les avertissements de compilation sur cette branche. |
 | NyxMap | 3de66899d | Utilise pxs::sequence et son moteur existant. Aucun remplacement du moteur. |
 | AtemRemoteOSC, DMXPulse, ISFLab, MpOsc, Krumb | fb1903374, 1b87ce5c4, f83b21e0a, e7a7fd901, 9fd35de70 | Comme NyxMap, utilisent pxs-qt 5edb22fb1 et indirectement pxs-core 6efb4a4. |
 | pxs-flutter | 5ad08e9ba | Utilise désormais 4be6487. |
+| OSCQontrol (anciennement Kadran) | 2bf3473 | Le manifeste Flutter référence pxs-flutter 31a8b1b et pxs-core 383d7f8. Les tests de Qlock ne couvrent pas cette application. |
 | OSC---MIDI | 25fc0a159 | Utilise toujours pxs-qt f6928bbf6. |
 
-Les références de Max4Live, OSCQontrol, OMTCam, LiveOSCQuery, pxs-faust, pxs-av et pxs-texshare concordent avec l’annexe initiale. Synop, Kadran et OSCQlock n’ont pas pu être vérifiés. Qlock est traité comme un projet distinct.
+Les références de Max4Live, OMTCam, LiveOSCQuery, pxs-faust, pxs-av et pxs-texshare concordent avec l’annexe initiale. Seul Synop reste inaccessible parmi les dépôts de l’annexe.
 
 ## Ce qui change
 
