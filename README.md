@@ -1,6 +1,23 @@
-# Qlock
+<p align="center"><img src="resources/qlock.svg" alt="" width="200"></p>
 
-Qlock compose et joue des scénarios audiovisuels avec timelines, cues, presets, capteurs et branches simultanées. Le dépôt assemble les composants partagés de PXS-Qt.
+<h1 align="center">Qlock</h1>
+<p align="center"><strong>Séquencer des éléments sur une base temporelle.</strong><br>
+Compose et joue des scénarios audiovisuels avec timelines, cues, presets, capteurs et branches simultanées.</p>
+
+Le dépôt assemble les composants partagés de PXS-Qt.
+
+## Marque
+
+Le logo ([resources/qlock.svg](resources/qlock.svg)) montre une séquence de blocs sur trois pistes, le long d’une règle temporelle et sous une tête de lecture : les blocs passés sont pleins, ceux à venir sont atténués. Il partage la palette de Krumb sur un fond sombre.
+
+L’icône de l’application est peinte depuis le logo par `src/logo.cpp`. Pour régénérer les fichiers de `packaging/` :
+
+```sh
+cmake --build build/qlock --target make_icons
+./build/qlock/make_icons packaging/
+iconutil -c icns packaging/qlock.iconset -o packaging/qlock.icns
+rm -rf packaging/qlock.iconset
+```
 
 ## Compiler
 

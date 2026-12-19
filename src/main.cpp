@@ -8,6 +8,7 @@
 #include <QtWidgets>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include "logo.hpp"
 #ifdef QLOCK_TESTS
 #include "../test/oscquery_load.h"
 #endif
@@ -37,7 +38,8 @@ public:
         auto *composition = new QTabWidget;
         composition->addTab(m_show.graphView(&m_undo), tr("Graph"));
         composition->addTab(m_show.interactionEditor(), tr("Rules"));
-        composition->addTab(m_show.activityView(), tr("Running timelines"));
+        composition->addTab(m_show.activityView(), tr("Live"));
+        composition->addTab(m_show.variablesView(), tr("Variables"));
         m_workspace->addWidget(composition);
         editing->addWidget(startPage(composition));
         const auto updateEditor = [this, editing] {
@@ -53,6 +55,9 @@ public:
         auto *bar = addToolBar(tr("Workspace"));
         bar->setObjectName("workspace-toolbar");
         bar->setMovable(false);
+        auto *mark = new QLabel;
+        mark->setPixmap(app::appIconPixmap(30));
+        bar->addWidget(mark);
         auto *wordmark = new QLabel("Qlock");
         wordmark->setObjectName("wordmark");
         bar->addWidget(wordmark);
@@ -167,7 +172,7 @@ private:
 
     QJsonDocument project() const
     {
-        return QJsonDocument(QJsonObject{{"format", "qlock-2"}, {"devices", m_context.devices.toJson()},
+        return QJsonDocument(QJsonObject{{"format", "qlock-3"}, {"devices", m_context.devices.toJson()},
                                          {"show", m_show.toJson()}});
     }
 
@@ -221,6 +226,16 @@ private:
     {
         m_menu = new pxs::AppMenu({"Qlock", "PixelStereo/Qlock", qApp->applicationVersion()}, menuBar(), this);
         m_menu->setDocumentOpen(true);
+        auto *about = m_menu->appMenu()->addAction(tr("About Qlock"), this, [this] {
+            QMessageBox box(this);
+            box.setWindowTitle(tr("About Qlock"));
+            box.setIconPixmap(app::appIconPixmap(128));
+            box.setText(tr("<b>Qlock %1</b>").arg(qApp->applicationVersion()));
+            box.setInformativeText(tr("Compose and play audiovisual scenarios on a time base: timelines, cues, "
+                                      "presets and sensors.\n\nPixelStereo · github.com/PixelStereo/Qlock"));
+            box.exec();
+        });
+        about->setMenuRole(QAction::AboutRole);
         connect(m_menu->fileMenu()->addAction(tr("Open demo")), &QAction::triggered, this, &Workspace::openDemo);
         connect(m_menu, &pxs::AppMenu::newRequested, this, [this] {
             if (!canReplace() || !loadProject(m_empty, m_show)) return;
@@ -262,7 +277,7 @@ private:
         edit->addActions({undo, redo});
 
         m_panels = menuBar()->addMenu(tr("Panels"));
-        for (const auto &kind : {QString("devices"), QString("library"), QString("trace"), QString("timelines"), QString("sequences")}) {
+        for (const auto &kind : {QString("devices"), QString("library"), QString("trace"), QString("timelines"), QString("variables"), QString("sequences")}) {
             connect(m_panels->addAction(tr("New %1 panel").arg(panelTitle(kind))), &QAction::triggered, this,
                     [this, kind] { addPanel(kind, true, true); });
         }
@@ -278,6 +293,7 @@ private:
         if (kind == "devices") return tr("Device Manager");
         if (kind == "library") return tr("Library");
         if (kind == "timelines") return tr("Timelines");
+        if (kind == "variables") return tr("Variables");
         if (kind == "sequences") return tr("Sequences");
         return tr("Rehearsal");
     }
@@ -299,8 +315,13 @@ private:
             rail->addPage({tr("Presets"), {}, icons::fixture, m_show.presetEditor()});
             rail->addPage({tr("Activity"), {}, icons::timeline, m_show.activityView()});
             rail->addPage({tr("Interactions"), {}, icons::osc, m_show.interactionEditor()});
+            rail->addPage({tr("Variables"), {}, icons::osc, m_show.variablesView()});
+            rail->addPage({tr("Timelines"), {}, icons::timeline, m_show.timelineList(&m_undo)});
         } else if (kind == "timelines") {
+            rail->addPage({tr("All timelines"), {}, icons::timeline, m_show.timelineList(&m_undo)});
             rail->addPage({tr("Timeline"), {}, icons::timeline, m_show.timelineEditor(&m_undo)});
+        } else if (kind == "variables") {
+            rail->addPage({tr("Variables"), {}, icons::osc, m_show.variablesView()});
         } else if (kind == "sequences") {
             rail->addPage({tr("Sequence"), {}, icons::timecode, m_show.sequenceEditor(&m_undo)});
         } else {
@@ -364,7 +385,7 @@ private:
 public:
     static bool loadProject(const QJsonObject &object, scenario::Scenario &show)
     {
-        if (object["format"] != "qlock-2" || !object["devices"].isObject() || !object["show"].isObject()) return false;
+        if (object["format"] != "qlock-3" || !object["devices"].isObject() || !object["show"].isObject()) return false;
         auto &devices = show.context().devices;
         const auto previousDevices = devices.toJson();
         show.setSimulation(true);
@@ -435,14 +456,17 @@ static void demo(scenario::Scenario &show)
     const auto video = make("Projection", "/video", 28, 1);
     const auto settle = make("Retour au calme", "/welcome", 4, 1);
     show.setCurrentTimeline(ambient);
-    show.setTriggers({{.name = "Présence détectée", .source = {sensor, "/presence"}, .timeline = welcome},
+    show.saveVariable({.name = "Présence", .source = {sensor, "/presence"}, .mapping = true, .inputHigh = 127});
+    const scenario::Address presence{scenario::VariableHolder, QString::number(show.variables().first().id)};
+    show.setTriggers({{.name = "Présence détectée", .source = presence, .timeline = welcome},
                       {.name = "Accueil terminé", .timeline = settle, .completed = welcome,
                        .graphPosition = QPointF(814, 102)}});
     show.setTimelinePosition(ambient, {540, 0});
     show.setTimelinePosition(welcome, {540, 102});
     show.setTimelinePosition(video, {540, 204});
     show.setTimelinePosition(settle, {1088, 102});
-    show.setPresets({{"Noir", {output, "/ambient"}, 0}, {"Plein feu", {output, "/welcome"}, 1}});
+    show.setPresets({{"Noir", scenario::Preset::Scope::Custom, {{{output, "/ambient"}, 0}}},
+                     {"Plein feu", scenario::Preset::Scope::Custom, {{{output, "/welcome"}, 1}}}});
 
     pxs::Sequencer::Sequence sequence;
     sequence.name = "Conduite";
@@ -462,6 +486,7 @@ int main(int argc, char **argv)
     app.setApplicationVersion(QLOCK_VERSION);
     app.setApplicationName("Qlock");
     app.setOrganizationName("PixelStereo");
+    app.setWindowIcon(app::appIcon());
     const auto arguments = app.arguments();
     const bool test = arguments.contains("--smoke-test");
     const int preview = arguments.indexOf("--preview");
@@ -502,7 +527,7 @@ int main(int argc, char **argv)
     };
     QObject::connect(&devices, &pxs::devices::Devices::outputsChanged, &app, refreshDmx);
     QObject::connect(&show, &scenario::Scenario::simulationChanged, &app, refreshDmx);
-    const QJsonObject empty{{"format", "qlock-2"}, {"devices", devices.toJson()}, {"show", show.toJson()}};
+    const QJsonObject empty{{"format", "qlock-3"}, {"devices", devices.toJson()}, {"show", show.toJson()}};
     const QSettings settings;
     if (test || (preview >= 0 && arguments.value(preview + 1) != "start"))
         demo(show);
@@ -518,10 +543,10 @@ int main(int argc, char **argv)
         if (page == 1) {
             show.sequencer().go();
             show.startRecording();
-            const auto trigger = show.triggers().first();
-            QTimer::singleShot(350, &app, [&, trigger] { show.simulate(trigger.source, 0.15); });
-            QTimer::singleShot(650, &app, [&, trigger] { show.simulate(trigger.source, 0.35); });
-            QTimer::singleShot(1000, &app, [&, trigger] { show.simulate(trigger.source, 1); });
+            const auto source = show.variables().first().source;
+            QTimer::singleShot(350, &app, [&, source] { show.simulate(source, 19); });
+            QTimer::singleShot(650, &app, [&, source] { show.simulate(source, 44); });
+            QTimer::singleShot(1000, &app, [&, source] { show.simulate(source, 127); });
             QTimer::singleShot(1450, &app, [&] { show.stopRecording(); });
         }
         QTimer::singleShot(page == 1 ? 4100 : 450, &app, [&] {
@@ -536,15 +561,35 @@ int main(int argc, char **argv)
         const auto trigger = show.triggers().first();
         const auto background = show.currentTimeline();
         show.transport(background, tl::Action::Play);
-        show.simulate(trigger.source, 1);
+        show.simulate(show.variables().first().source, 32);
+        const bool below = show.animation(trigger.timeline)->state == tl::State::Stopped
+            && show.value(trigger.source) == 32.0 / 127;
+        show.simulate(show.variables().first().source, 127);
         const bool parallel = show.animation(background)->state == tl::State::Playing
             && show.animation(trigger.timeline)->state == tl::State::Playing
             && show.animation(trigger.timeline)->repeat == 3;
+        auto animation = *show.animation(background);
+        auto &track = animation.tracks.emplace_back();
+        track.name = "Variable target";
+        track.holder = scenario::VariableHolder;
+        track.path = trigger.source.path.toStdString();
+        show.setAnimation(background, animation);
+        auto sequence = show.sequencer().sequence(0);
+        sequence.clockLayer = scenario::TimelineHolder;
+        sequence.clockParam = std::to_string(trigger.timeline) + "/position";
+        show.sequencer().setSequence(0, std::move(sequence));
         const auto stored = show.toJson();
         const bool roundTrip = show.fromJson(stored) && show.toJson() == stored;
+        const bool preset = show.recall(0) && show.value(show.presets().first().entries.first().target) == 0;
+        show.removeTimeline(trigger.timeline);
+        const bool deleted = !show.animation(trigger.timeline) && show.timelines().size() == 3
+            && show.triggers().isEmpty() && show.sequencer().sequence(0).steps[1].timeline == 0
+            && show.sequencer().sequence(0).clockParam.empty();
         const bool blank = Workspace::loadProject(empty, show) && show.timelines().empty()
-            && show.triggers().isEmpty() && show.simulation();
-        QTimer::singleShot(250, &app, [&app, ok = parallel && roundTrip && blank] { app.exit(ok ? 0 : 1); });
+            && show.triggers().isEmpty() && show.variables().isEmpty() && show.simulation();
+        QTimer::singleShot(250, &app, [&app, ok = below && parallel && roundTrip && preset && deleted && blank] {
+            app.exit(ok ? 0 : 1);
+        });
     } else {
         workspace.showMaximized();
     }

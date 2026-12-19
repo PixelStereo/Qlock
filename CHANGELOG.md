@@ -1,5 +1,9 @@
 # Changelog
 
+## Non publié
+
+- Identité de Qlock : logo, icône d’application, fenêtre À propos, et métadonnées macOS et Windows.
+
 ## 0.2.0
 
 - Scenario dans PXS-Core et PXS-Qt, avec graphe éditable, fin de timeline et branches parallèles.
