@@ -502,7 +502,7 @@ static void demo(scenario::Scenario &show)
     opening.actions = {{.description = "Ambiance", .timeline = ambient},
                        {.description = "Projection", .timeline = video}};
     sequence.steps = {opening, {.description = "Accueil", .timeline = welcome},
-                      {.snapshot = 1, .description = "Noir"}};
+                      {.snapshot = show.presets().at(0).id, .description = "Noir"}};
     show.sequencer().add(sequence);
 }
 
@@ -555,13 +555,13 @@ static void krumbDemo(scenario::Scenario &show, const QString &host, quint16 por
     sequence.name = "Krumb · Texture and accent";
     sequence.tracking = false;
     sequence.steps = {
-        {.snapshot = 1, .description = "Prepare quiet texture"},
+        {.snapshot = show.presets().at(0).id, .description = "Prepare quiet texture"},
         {.description = "Loop position drift", .timeline = drift, .loop = tl::Loop::Loop},
         {.description = "Play octave accent", .timeline = accent, .loop = tl::Loop::Once},
         {.description = "Stop and mute", .actions = {
             {.description = "Stop position drift", .timeline = drift, .action = tl::Action::Stop},
             {.description = "Stop accent", .timeline = accent, .action = tl::Action::Stop},
-            {.snapshot = 2, .description = "Mute Krumb"}}}
+            {.snapshot = show.presets().at(1).id, .description = "Mute Krumb"}}}
     };
     show.sequencer().setCurrent(show.sequencer().add(std::move(sequence)));
 }
