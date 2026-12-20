@@ -20,8 +20,8 @@ Build timelines, respond to live inputs, and see what your show is waiting for.
 
 | Workspace | What you can do |
 | --- | --- |
-| **Setup** | Browse OSCQuery devices, choose a scope and capture presets. |
-| **Compose** | Animate tracks, map OSC, MIDI or DMX to variables, build rules and arrange cues. |
+| **Setup** | Browse the Device Manager OSCQuery tree and check parameters to capture presets. Simulation keeps the value editors read-only. |
+| **Compose** | Use the left rail to switch between Timelines, Rules, Variables, Graph, Sequence, Score, Presets and Activity. Use ↑ and ↓ when the rail has focus. |
 | **Live** | See what’s playing, what each rule needs and what’s holding the next cue. |
 
 ## Your first cue

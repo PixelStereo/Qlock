@@ -1,4 +1,5 @@
 #pragma once
+#include <pxs/devicemanager/OscQueryView.h>
 
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -41,24 +42,35 @@ inline int runNamespaceTest(QApplication &app, pxs::devices::Devices &devices, p
         if ((loaded >= 0 && now - loaded >= 500) || now > 15000) {
             qInfo() << "20000 OSCQuery paths, ready (ms)" << loaded << "longest GUI interval (ms)" << longest;
             heartbeat.stop();
-            auto *treeView = workspace.findChild<QTreeView *>("scopeParameters");
+            auto *view = workspace.findChild<pxs::devicemanager::OscQueryView *>("scopeOscQuery");
+            auto *treeView = view ? view->findChild<QTreeWidget *>() : nullptr;
             auto *name = workspace.findChild<QLineEdit *>("captureName");
             auto *save = workspace.findChild<QPushButton *>("capturePreset");
             auto *create = workspace.findChild<QPushButton *>("fromPreset");
-            auto *tabs = workspace.findChild<QTabWidget *>("composition");
+            auto *tabs = workspace.findChild<QStackedWidget *>("composition");
             if (loaded < 0 || longest >= 2000 || !treeView || !name || !save || !create || !tabs)
                 return app.exit(1);
             auto *model = treeView->model();
-            if (model->rowCount() != 20000 || !model->setData(model->index(0, 0), Qt::Checked, Qt::CheckStateRole))
+            if (model->rowCount() != 128 || !model->setData(model->index(0, 0), Qt::Checked, Qt::CheckStateRole))
                 return app.exit(2);
-            auto *filter = workspace.findChild<QLineEdit *>("scopeFilter");
+            auto *filter = view->findChild<QLineEdit *>("search");
             auto *select = workspace.findChild<QPushButton *>("selectFiltered");
             auto *mode = workspace.findChild<QComboBox *>("scopeMode");
             if (!filter || !select || !mode) return app.exit(5);
             filter->setText("/19999");
-            if (model->rowCount() != 1) return app.exit(6);
+            const auto waitForRows = [&](int expected) {
+                QElapsedTimer timer;
+                timer.start();
+                while (model->rowCount() != expected && timer.elapsed() < 1500)
+                    QCoreApplication::processEvents(QEventLoop::AllEvents | QEventLoop::WaitForMoreEvents, 25);
+                return model->rowCount() == expected;
+            };
+            if (!waitForRows(1) || model->index(0, 0).data(Qt::UserRole) != "/19999") return app.exit(6);
             select->click();
+            if (model->index(0, 0).data(Qt::CheckStateRole).toInt() != Qt::Checked) return app.exit(10);
             filter->clear();
+            if (!waitForRows(128) || model->index(0, 0).data(Qt::CheckStateRole).toInt() != Qt::Checked)
+                return app.exit(11);
             mode->setCurrentIndex(int(pxs::scenario::Preset::Scope::Empty));
             name->setText("Blank");
             save->click();

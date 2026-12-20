@@ -48,7 +48,7 @@ int testPresetFades(pxs::scenario::Scenario &show, Workspace &window, QJsonObjec
     show.appendPresetCue(1, nullptr);
     show.appendPresetCue(0, nullptr);
     window.compose(4);
-    auto *tabs = window.template findChild<QTabWidget *>("composition");
+    auto *tabs = window.template findChild<QStackedWidget *>("composition");
     QWidget *page = tabs->currentWidget();
     auto *table = page->findChild<QTableWidget *>("sequenceSteps");
     auto *inspect = page->findChild<QPushButton *>("inspectStep");

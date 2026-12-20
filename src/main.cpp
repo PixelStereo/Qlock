@@ -1,3 +1,5 @@
+#include <pxs/devicemanager/IconRail.h>
+#include <pxs/devicemanager/RailIcons.h>
 #include <pxs/AppMenu.h>
 #include <pxs/LoopPump.h>
 #include <pxs/Scenario.h>
@@ -46,19 +48,41 @@ public:
         auto *editing = new QStackedWidget;
         m_workspace->addWidget(m_show.setupView(&m_undo));
         editing->addWidget(m_show.timelineEditor(&m_undo));
-        auto *composition = new QTabWidget;
-        m_composition = composition;
-        composition->setObjectName("composition");
-        composition->addTab(editing, tr("Timelines"));
-        composition->addTab(m_show.interactionEditor(), tr("Rules"));
-        composition->addTab(m_show.variablesView(), tr("Variables"));
-        composition->addTab(m_show.graphView(&m_undo), tr("Graph"));
-        composition->addTab(m_show.sequenceEditor(&m_undo), tr("Sequence"));
-        composition->addTab(m_show.scoreView(false), tr("Score"));
+        auto *composition = new QWidget;
+        auto *layout = new QHBoxLayout(composition);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(0);
+        m_rail = new dm::IconRail;
+        m_rail->setAccessibleName(tr("Compose sections"));
+        auto *pages = new QStackedWidget;
+        pages->setObjectName("composition");
+        layout->addWidget(m_rail);
+        layout->addWidget(pages, 1);
+        namespace icons = dm::railicons;
+        std::vector<dm::IconRail::Item> items;
+        const auto page = [&](QString label, dm::IconRail::Icon icon, QString hint, QWidget *widget) {
+            items.push_back({label, icon, false, hint, {}});
+            pages->addWidget(widget);
+        };
+        page(tr("Timelines"), icons::timeline, tr("Choose a timeline and edit its tracks"), editing);
+        page(tr("Rules"), icons::ports, tr("Connect triggers to actions"), m_show.interactionEditor());
+        page(tr("Variables"), icons::dmx, tr("Map inputs to show variables"), m_show.variablesView());
+        page(tr("Graph"), icons::oscquery, tr("Explore links between show elements"), m_show.graphView(&m_undo));
+        page(tr("Sequence"), icons::log, tr("Arrange cues and transitions"), m_show.sequenceEditor(&m_undo));
+        page(tr("Score"), icons::timecode, tr("Review show timing"), m_show.scoreView(false));
+        page(tr("Presets"), [](QPainter &p, const QRectF &box) {
+            icons::draw(p, box, [](QPainterPath &path, QPainter &) {
+                for (int x : {1, 10}) for (int y : {1, 10}) path.addRoundedRect(x, y, 7, 7, 1.5, 1.5);
+            });
+        }, tr("Edit saved values and fades"), m_show.presetEditor());
+        page(tr("Activity"), icons::audio, tr("Monitor show activity"), m_show.activityView());
+        m_rail->setItems(std::move(items));
+        m_rail->picked = [pages](int index) { pages->setCurrentIndex(index); };
+        m_rail->setCurrent(0);
         m_workspace->addWidget(composition);
         connect(&m_show, &scenario::Scenario::timelineEditorRequested, this, [this] { compose(0); });
         connect(&m_show, &scenario::Scenario::sequenceEditorRequested, this, [this] { compose(4); });
-        editing->addWidget(startPage(composition));
+        editing->addWidget(startPage());
         const auto updateEditor = [this, editing] {
             editing->setCurrentIndex(m_show.currentTimeline() ? 0 : 1);
         };
@@ -140,12 +164,11 @@ public:
             m_devices->show();
             m_devices->raise();
         });
-        m_library = addPanel("library", false, false);
         m_trace = addPanel("trace", false, false);
         auto *panelButtons = new QWidget(bar);
         auto *buttons = new QHBoxLayout(panelButtons);
         buttons->setContentsMargins(0, 0, 0, 0);
-        for (auto *dock : {m_devices, m_library, m_trace}) {
+        for (auto *dock : {m_devices, m_trace}) {
             auto *button = new QToolButton(panelButtons);
             button->setDefaultAction(dock->toggleViewAction());
             buttons->addWidget(button);
@@ -158,7 +181,7 @@ public:
         m_compactPanels = bar->addWidget(compact);
         m_compactPanels->setVisible(false);
         for (const auto &kind : m_settings.value("extraPanels").toStringList())
-            addPanel(kind, false, true);
+            if (panelKinds().contains(kind)) addPanel(kind, false, true);
         restoreGeometry(m_settings.value("geometry").toByteArray());
         applyWorkspace(0);
     }
@@ -167,7 +190,7 @@ public:
     void compose(int tab)
     {
         switchWorkspace(1);
-        m_composition->setCurrentIndex(tab);
+        m_rail->setCurrent(tab);
     }
     void selectWorkspace(int index) { switchWorkspace(qBound(0, index, m_workspace->count() - 1)); }
 
@@ -175,6 +198,7 @@ protected:
     void resizeEvent(QResizeEvent *event) override
     {
         QMainWindow::resizeEvent(event);
+        if (m_rail) m_rail->setCompact(height() < 620);
         if (!m_compactPanels) return;
         const bool compact = width() < 1220;
         m_panelButtons->setVisible(!compact);
@@ -267,7 +291,7 @@ private:
         return page;
     }
 
-    QWidget *startPage(QTabWidget *composition)
+    QWidget *startPage()
     {
         auto *page = new QWidget;
         auto *center = new QVBoxLayout(page);
@@ -302,9 +326,8 @@ private:
         connect(action(1, 0, tr("Start from a preset"), tr("In Setup, select a preset and add a cue or create a timeline.")),
                 &QPushButton::clicked, this, [this] { switchWorkspace(0); });
         connect(action(2, 0, tr("Build a rule"), tr("Choose an input and the action it triggers.")),
-                &QPushButton::clicked, this, [this, composition] {
-            switchWorkspace(1);
-            composition->setCurrentIndex(1);
+                &QPushButton::clicked, this, [this] {
+            compose(1);
             m_show.editRule(this, -1);
         });
         connect(action(0, 1, tr("Open project…"), tr("Resume a saved .qlock show in simulation.")),
@@ -459,7 +482,7 @@ private:
         edit->addActions({undo, redo});
 
         m_panels = menuBar()->addMenu(tr("Panels"));
-        for (const auto &kind : {QString("devices"), QString("library"), QString("trace"), QString("timelines"), QString("variables"), QString("sequences")}) {
+        for (const auto &kind : panelKinds()) {
             connect(m_panels->addAction(tr("New %1 panel").arg(panelTitle(kind))), &QAction::triggered, this,
                     [this, kind] { addPanel(kind, true, true); });
         }
@@ -473,10 +496,11 @@ private:
         m_panels->addSeparator();
     }
 
+    static QStringList panelKinds() { return {"devices", "trace", "timelines", "variables", "sequences"}; }
+
     static QString panelTitle(const QString &kind)
     {
         if (kind == "devices") return tr("Device Manager");
-        if (kind == "library") return tr("Library");
         if (kind == "timelines") return tr("Timelines");
         if (kind == "variables") return tr("Variables");
         if (kind == "sequences") return tr("Sequences");
@@ -513,32 +537,14 @@ private:
             tabs->setObjectName("panelTabs");
             tabs->setDocumentMode(true);
             tabs->setUsesScrollButtons(true);
-            if (kind == "library") {
-                tabs->addTab(scrollable(m_show.timelineList(&m_undo)), tr("Timelines"));
-                tabs->addTab(scrollable(m_show.presetEditor()), tr("Presets"));
-                tabs->addTab(scrollable(m_show.variablesView()), tr("Variables"));
-                tabs->addTab(scrollable(m_show.interactionEditor()), tr("Rules"));
-                tabs->addTab(scrollable(m_show.activityView()), tr("Activity"));
-                tabs->tabBar()->hide();
-                auto *section = new QComboBox;
-                section->setAccessibleName(tr("Library section"));
-                for (int i = 0; i < tabs->count(); ++i) section->addItem(tabs->tabText(i));
-                connect(section, &QComboBox::currentIndexChanged, tabs, &QTabWidget::setCurrentIndex);
-                connect(tabs, &QTabWidget::currentChanged, section, &QComboBox::setCurrentIndex);
-                auto *content = new QWidget(dock);
-                auto *layout = new QVBoxLayout(content);
-                layout->setContentsMargins(6, 6, 6, 6);
-                layout->addWidget(section);
-                layout->addWidget(tabs, 1);
-                dock->setWidget(content);
-            } else if (kind == "timelines") {
+            if (kind == "timelines") {
                 tabs->addTab(scrollable(m_show.timelineList(&m_undo)), tr("All timelines"));
                 tabs->addTab(scrollable(m_show.timelineEditor(&m_undo)), tr("Editor"));
             } else {
                 tabs->addTab(scrollable(m_show.eventView()), tr("Events"));
                 tabs->addTab(scrollable(m_show.traceView()), tr("Trace"));
             }
-            if (kind != "library") dock->setWidget(tabs);
+            dock->setWidget(tabs);
         }
         dock->setMinimumWidth(kind == "devices" ? 270 : 220);
         addDockWidget(kind == "trace" ? Qt::BottomDockWidgetArea : Qt::LeftDockWidgetArea, dock);
@@ -586,18 +592,11 @@ private:
     void defaultLayout(int index)
     {
         for (auto *dock : findChildren<QDockWidget *>(Qt::FindDirectChildrenOnly)) dock->hide();
-        for (auto *dock : {m_devices, m_library, m_trace}) dock->setFloating(false);
+        for (auto *dock : {m_devices, m_trace}) dock->setFloating(false);
         addDockWidget(Qt::LeftDockWidgetArea, m_devices);
-        addDockWidget(Qt::LeftDockWidgetArea, m_library);
         addDockWidget(Qt::BottomDockWidgetArea, m_trace);
-        tabifyDockWidget(m_devices, m_library);
-        m_library->findChild<QTabWidget *>("panelTabs")->setCurrentIndex(0);
         static_cast<QTabWidget *>(m_trace->widget())->setCurrentIndex(0);
-        if (index == 1 && width() >= 1100) {
-            m_library->show();
-            m_library->raise();
-            resizeDocks({m_library}, {300}, Qt::Horizontal);
-        }
+        if (index == 1) m_rail->setCurrent(0);
     }
 
     void switchWorkspace(int index)
@@ -635,11 +634,11 @@ private:
     pxs::AppMenu *m_menu = nullptr;
     QSettings m_settings;
     QUndoStack m_undo;
-    QTabWidget *m_composition = nullptr;
+    dm::IconRail *m_rail = nullptr;
     QStackedWidget *m_workspace = nullptr;
     QMenu *m_panels = nullptr;
     QAction *m_panelButtons = nullptr, *m_compactPanels = nullptr;
-    QDockWidget *m_devices = nullptr, *m_library = nullptr, *m_trace = nullptr;
+    QDockWidget *m_devices = nullptr, *m_trace = nullptr;
     QLabel *m_status = nullptr;
     QList<QAction *> m_modes;
     QStringList m_extraPanels;
@@ -854,9 +853,6 @@ int main(int argc, char **argv)
         QToolButton#mode:checked { background: @link; color: #102a24; border-color: @link; }
         QToolButton#panic { color: #ffaaa5; border-color: #784b4c; padding: 6px 12px; }
         QToolButton#panic:hover { background: #663535; color: white; }
-        QTabWidget#composition::pane { border: none; }
-        QTabWidget#composition QTabBar::tab { padding: 8px 18px; border: 0; border-bottom: 2px solid transparent; }
-        QTabWidget#composition QTabBar::tab:selected { border-bottom-color: @link; color: @link; }
         QLabel#nextCue { font-size: 17px; font-weight: 650; padding: 0 16px; }
         QPushButton#runGo { padding: 10px 38px; font-size: 16px; font-weight: 700; }
         QPushButton#runGo:enabled { background: @warn; color: #24211a; }
@@ -1003,15 +999,15 @@ int main(int argc, char **argv)
             return runNamespaceTest(app, devices, show, workspace);
         }
 #endif
-        auto *library = workspace.findChild<QDockWidget *>("library2");
-        auto *sections = library ? library->findChild<QTabWidget *>("panelTabs") : nullptr;
-        if (!sections) return 1;
+        auto *pages = workspace.findChild<QStackedWidget *>("composition");
+        if (!pages || pages->count() != 8) return 1;
+        for (int i = 0; i < pages->count(); ++i) {
+            workspace.compose(i);
+            if (pages->currentIndex() != i) return 1;
+        }
         workspace.selectWorkspace(0);
-        sections->setCurrentIndex(2);
         workspace.selectWorkspace(1);
-        if (sections->currentIndex() != 0) return 1;
-        workspace.selectWorkspace(0);
-        if (sections->currentIndex() != 2) return 1;
+        if (pages->currentIndex() != 7) return 1;
         workspace.resize(1100, 720);
         workspace.selectWorkspace(2);
         workspace.selectWorkspace(1);
