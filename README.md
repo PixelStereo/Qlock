@@ -14,22 +14,35 @@ Build timelines, respond to live inputs, and see what your show is waiting for.
 
 </div>
 
-![Qlock scenario workspace with connected rules and timelines](docs/qlock-scenario.png)
+![Qlock timeline editor in Compose](docs/qlock-scenario.png)
 
 ## From setup to showtime
 
 | Workspace | What you can do |
 | --- | --- |
-| **Timelines** | Animate device parameters, schedule events, and loop sections. |
-| **Scenario** | Map OSC, MIDI, or DMX inputs to variables. Use rules to start timelines together, replace them, or wait for them to finish. |
-| **Cue list** | Run cues with **GO**, recall presets, and follow timecode. In **Scenario → Live**, see what's playing, queued, or waiting for a trigger. |
+| **Setup** | Browse OSCQuery devices, choose a scope and capture presets. |
+| **Compose** | Animate tracks, map OSC, MIDI or DMX to variables, build rules and arrange cues. |
+| **Live** | See what’s playing, what each rule needs and what’s holding the next cue. |
 
-## Get started
+## Your first cue
 
-1. Download the build for your platform from [GitHub Releases](https://github.com/PixelStereo/Qlock/releases).
-2. Open **Device Manager → OSCQuery** and select a device. You can also add one by entering its host and OSCQuery port.
-3. In **Timelines**, add a track and choose a device parameter. Save a preset from **Library → Presets** to recall a set of values later.
-4. Rehearse in **Simulation** to preview your show locally. Turn off **Simulation** when you're ready to send live output.
+1. Open **Setup** and choose a discovered device, or select **Add OSCQuery server** and enter its host and HTTP port.
+2. Keep **Custom** selected. Check the paths you want, even across devices. **Select filtered** adds all matching writable parameters on this device.
+3. Name the preset and click **Capture preset**. Adjust your device and capture again to save another look with the same scope.
+4. Select a preset and click **+ Add preset cue**. Repeat in show order. Qlock creates the first sequence for you. Choose **Open sequence** to review your cues in **Compose**.
+5. In **Live**, press **GO**. Keep **Simulation** on while rehearsing. Turn it off when you’re ready to send output.
+
+Run an entire show with presets alone, or choose **Create timeline from preset** to animate each captured parameter from its first key.
+
+### Fading between looks
+
+- **Setup → Edit** sets a preset’s default fade. Each parameter can have its own time, delay and curve. A time of zero cuts directly to the target.
+- **Compose → Sequence → Inspect step** changes the transition for this cue only. Choose a default fade and curve, then adjust individual parameters. Clear a parameter field to inherit its timing. Choose **Apply to Step**.
+- **Live** shows active fades and time remaining. **AUTO** waits for the longest delay plus fade on any parameter, then the post-wait. A new recall takes over only the parameters it contains.
+
+If Qlock has no starting value for a parameter, it sends the target at the end of the fade.
+
+**Full project** includes writable numeric parameters across devices, variables and timeline controls. **Empty** creates a preset without values. Use **Edit** to add targets manually.
 
 Projects are saved as `.qlock` files and open in Simulation.
 

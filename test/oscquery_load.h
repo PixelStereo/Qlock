@@ -5,7 +5,7 @@
 #include <QElapsedTimer>
 
 // Exercise the real HTTP client and every connected workspace view in the GUI event loop.
-inline int runNamespaceTest(QApplication &app, pxs::devices::Devices &devices)
+inline int runNamespaceTest(QApplication &app, pxs::devices::Devices &devices, pxs::scenario::Scenario &show, QWidget &workspace)
 {
     QTcpServer server;
     if (!server.listen(QHostAddress::LocalHost)) return 77;
@@ -40,7 +40,49 @@ inline int runNamespaceTest(QApplication &app, pxs::devices::Devices &devices)
         if (loaded < 0 && devices.value(id, "/19999", &value) && value == 1) loaded = now;
         if ((loaded >= 0 && now - loaded >= 500) || now > 15000) {
             qInfo() << "20000 OSCQuery paths, ready (ms)" << loaded << "longest GUI interval (ms)" << longest;
-            app.exit(loaded >= 0 && longest < 2000 ? 0 : 1);
+            heartbeat.stop();
+            auto *treeView = workspace.findChild<QTreeView *>("scopeParameters");
+            auto *name = workspace.findChild<QLineEdit *>("captureName");
+            auto *save = workspace.findChild<QPushButton *>("capturePreset");
+            auto *create = workspace.findChild<QPushButton *>("fromPreset");
+            auto *tabs = workspace.findChild<QTabWidget *>("composition");
+            if (loaded < 0 || longest >= 2000 || !treeView || !name || !save || !create || !tabs)
+                return app.exit(1);
+            auto *model = treeView->model();
+            if (model->rowCount() != 20000 || !model->setData(model->index(0, 0), Qt::Checked, Qt::CheckStateRole))
+                return app.exit(2);
+            auto *filter = workspace.findChild<QLineEdit *>("scopeFilter");
+            auto *select = workspace.findChild<QPushButton *>("selectFiltered");
+            auto *mode = workspace.findChild<QComboBox *>("scopeMode");
+            if (!filter || !select || !mode) return app.exit(5);
+            filter->setText("/19999");
+            if (model->rowCount() != 1) return app.exit(6);
+            select->click();
+            filter->clear();
+            mode->setCurrentIndex(int(pxs::scenario::Preset::Scope::Empty));
+            name->setText("Blank");
+            save->click();
+            if (show.presets().size() != 1 || !show.presets().first().entries.isEmpty() || create->isEnabled())
+                return app.exit(7);
+            mode->setCurrentIndex(int(pxs::scenario::Preset::Scope::Custom));
+            name->setText("First look");
+            save->click();
+            const auto presets = show.presets();
+            if (presets.size() != 2 || presets.last().entries.size() != 2 ||
+                presets.last().entries.first().value != 1 || presets.last().entries.first().target.device != id)
+                return app.exit(3);
+            auto *append = workspace.findChild<QPushButton *>("appendPresetCue");
+            if (!append || !append->isEnabled()) return app.exit(8);
+            append->click();
+            auto &seq = show.sequencer();
+            if (!show.timelines().empty() || seq.current() < 0 || seq.sequence(seq.current()).steps.size() != 1
+                || seq.sequence(seq.current()).steps.front().preset != 2 || !seq.go()) return app.exit(9);
+            create->click();
+            const auto *timeline = show.animation(show.currentTimeline());
+            if (!timeline || timeline->tracks.size() != 2 || timeline->tracks.front().keys.size() != 1 ||
+                timeline->tracks.front().keys.front().v != 1 || timeline->tracks.front().keys.front().t != 0 ||
+                tabs->isHidden() || tabs->currentIndex() != 0) return app.exit(4);
+            app.exit(0);
         }
     });
     heartbeat.start(10);
