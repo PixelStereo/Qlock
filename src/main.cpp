@@ -708,7 +708,7 @@ static void demo(scenario::Scenario &show)
     opening.actions = {{.description = "Ambiance", .timeline = ambient},
                        {.description = "Projection", .timeline = video}};
     sequence.steps = {opening, {.description = "Accueil", .timeline = welcome},
-                      {.description = "Noir", .preset = 1}};
+                      {.description = "Noir", .preset = show.presets().at(0).id}};
     show.sequencer().add(sequence);
 }
 
@@ -769,13 +769,13 @@ static void krumbDemo(scenario::Scenario &show, const QString &host, quint16 por
     sequence.name = "Krumb · Texture and accent";
     sequence.tracking = false;
     sequence.steps = {
-        {.description = "Prepare quiet texture", .preset = 1},
+        {.description = "Prepare quiet texture", .preset = show.presets().at(0).id},
         {.description = "Loop position drift", .timeline = drift, .loop = tl::Loop::Loop},
         {.description = "Play octave accent", .timeline = accent, .loop = tl::Loop::Once},
         {.description = "Stop and mute", .actions = {
             {.description = "Stop position drift", .timeline = drift, .action = tl::Action::Stop},
             {.description = "Stop accent", .timeline = accent, .action = tl::Action::Stop},
-            {.description = "Mute Krumb", .preset = 2}}}
+            {.description = "Mute Krumb", .preset = show.presets().at(1).id}}}
     };
     auto ending = sequence.steps.back();
     sequence.steps.pop_back();
