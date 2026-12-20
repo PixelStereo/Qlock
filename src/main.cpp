@@ -36,7 +36,7 @@ public:
         m_context.history.setStack(&m_undo);
         resize(1510, 900);
         setDockOptions(AllowNestedDocks | AllowTabbedDocks | GroupedDragging);
-        setWindowTitle("Qlock");
+        setWindowTitle(qApp->applicationDisplayName());
         setTabPosition(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea, QTabWidget::North);
         m_saved = project();
         m_workspace = new QStackedWidget;
@@ -328,7 +328,7 @@ private:
         m_path = path;
         m_saved = project();
         if (!path.isEmpty()) m_menu->addRecentFile(path);
-        setWindowTitle((path.isEmpty() ? tr("Untitled") : QFileInfo(path).completeBaseName()) + " — Qlock");
+        setWindowTitle((path.isEmpty() ? tr("Untitled") : QFileInfo(path).completeBaseName()) + " — " + qApp->applicationDisplayName());
     }
 
     bool save(QString path)
@@ -796,6 +796,7 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     app.setApplicationVersion(QLOCK_VERSION);
     app.setApplicationName("Qlock");
+    app.setApplicationDisplayName(QLOCK_NAME);
     app.setOrganizationName("PixelStereo");
     app.setWindowIcon(app::appIcon());
     const auto arguments = app.arguments();
