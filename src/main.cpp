@@ -41,16 +41,20 @@ public:
         m_saved = project();
         m_workspace = new QStackedWidget;
         auto *editing = new QStackedWidget;
-        m_workspace->addWidget(editing);
+        m_workspace->addWidget(m_show.setupView(&m_undo));
         editing->addWidget(m_show.timelineEditor(&m_undo));
         auto *composition = new QTabWidget;
-        composition->addTab(m_show.graphView(&m_undo), tr("Graph"));
-        composition->addTab(m_show.interactionEditor(), tr("Rules"));
+        m_composition = composition;
         composition->setObjectName("composition");
+        composition->addTab(editing, tr("Timelines"));
+        composition->addTab(m_show.interactionEditor(), tr("Rules"));
         composition->addTab(m_show.variablesView(), tr("Variables"));
-        composition->addTab(m_show.presetEditor(), tr("Presets"));
+        composition->addTab(m_show.graphView(&m_undo), tr("Graph"));
+        composition->addTab(m_show.sequenceEditor(&m_undo), tr("Sequence"));
+        composition->addTab(m_show.scoreView(false), tr("Score"));
         m_workspace->addWidget(composition);
-        connect(&m_show, &scenario::Scenario::timelineEditorRequested, this, [this] { switchWorkspace(0); });
+        connect(&m_show, &scenario::Scenario::timelineEditorRequested, this, [this] { compose(0); });
+        connect(&m_show, &scenario::Scenario::sequenceEditorRequested, this, [this] { compose(4); });
         editing->addWidget(startPage(composition));
         const auto updateEditor = [this, editing] {
             editing->setCurrentIndex(m_show.currentTimeline() ? 0 : 1);
@@ -58,11 +62,31 @@ public:
         connect(&m_show, &scenario::Scenario::selectionChanged, editing, updateEditor);
         connect(&m_show, &scenario::Scenario::changed, editing, updateEditor);
         updateEditor();
-        auto *score = new QTabWidget;
-        score->addTab(m_show.scoreView(false), tr("Score"));
-        score->addTab(m_show.sequenceEditor(&m_undo), tr("Edit sequence"));
-        m_workspace->addWidget(score);
-        m_workspace->addWidget(runPage());
+        auto *live = new QStackedWidget;
+        live->addWidget(runPage());
+        auto *emptyLive = new QWidget;
+        auto *intro = new QVBoxLayout(emptyLive);
+        intro->addStretch();
+        auto *message = new QLabel(tr("Nothing to play yet"));
+        message->setObjectName("startTitle");
+        intro->addWidget(message, 0, Qt::AlignCenter);
+        auto *setup = new QPushButton(tr("Capture a preset in Setup"));
+        auto *build = new QPushButton(tr("Compose a sequence"));
+        for (auto *button : {setup, build}) intro->addWidget(button, 0, Qt::AlignCenter);
+        intro->addStretch();
+        connect(setup, &QPushButton::clicked, this, [this] { switchWorkspace(0); });
+        connect(build, &QPushButton::clicked, this, [this] { compose(4); });
+        live->addWidget(emptyLive);
+        const auto updateLive = [this, live] {
+            auto &seq = m_show.sequencer();
+            bool ready = !m_show.timelines().empty() || !m_show.triggers().isEmpty();
+            for (int i = 0; !ready && i < seq.count(); ++i) ready = !seq.sequence(i).steps.empty();
+            live->setCurrentIndex(ready ? 0 : 1);
+        };
+        connect(&m_show, &scenario::Scenario::changed, live, updateLive);
+        connect(&m_show.sequencer(), &pxs::Sequencer::changed, live, updateLive);
+        updateLive();
+        m_workspace->addWidget(live);
         setCentralWidget(m_workspace);
         createMenus();
 
@@ -75,7 +99,7 @@ public:
         auto *wordmark = new QLabel("Qlock");
         wordmark->setObjectName("wordmark");
         bar->addWidget(wordmark);
-        const QStringList modes{tr("Timelines"), tr("Scenario"), tr("Cue list"), tr("Run show")};
+        const QStringList modes{tr("Setup"), tr("Compose"), tr("Live")};
         auto *group = new QActionGroup(this);
         for (int i = 0; i < modes.size(); ++i) {
             auto *action = bar->addAction(modes[i]);
@@ -109,6 +133,10 @@ public:
 
         bar->addSeparator();
         m_devices = addPanel("devices", false, false);
+        connect(&m_show, &scenario::Scenario::deviceManagerRequested, this, [this] {
+            m_devices->show();
+            m_devices->raise();
+        });
         m_library = addPanel("library", false, false);
         m_trace = addPanel("trace", false, false);
         auto *panelButtons = new QWidget(bar);
@@ -129,11 +157,15 @@ public:
         for (const auto &kind : m_settings.value("extraPanels").toStringList())
             addPanel(kind, false, true);
         restoreGeometry(m_settings.value("geometry").toByteArray());
-        const int initial = qBound(0, m_settings.value("workspace", 0).toInt(), m_workspace->count() - 1);
-        applyWorkspace(initial);
+        applyWorkspace(0);
     }
 
     ~Workspace() override { m_context.history.setStack(nullptr); }
+    void compose(int tab)
+    {
+        switchWorkspace(1);
+        m_composition->setCurrentIndex(tab);
+    }
     void selectWorkspace(int index) { switchWorkspace(qBound(0, index, m_workspace->count() - 1)); }
 
 protected:
@@ -148,7 +180,6 @@ protected:
 
     void closeEvent(QCloseEvent *event) override
     {
-        m_settings.setValue("workspace", m_workspace->currentIndex());
         m_settings.setValue("geometry", saveGeometry());
         m_settings.setValue("extraPanels", m_extraPanels);
         saveWorkspace();
@@ -179,7 +210,13 @@ private:
         transport->addWidget(go);
         layout->addLayout(transport);
         auto *split = new QSplitter(Qt::Vertical);
-        split->addWidget(m_show.scoreView(true));
+        auto *score = m_show.scoreView(true);
+        split->addWidget(score);
+        auto *details = new QCheckBox(tr("Show score"));
+        details->setObjectName("showScore");
+        transport->insertWidget(2, details);
+        score->hide();
+        connect(details, &QCheckBox::toggled, score, &QWidget::setVisible);
         split->addWidget(m_show.activityView(page, false));
         split->setSizes({340, 420});
         layout->addWidget(split, 1);
@@ -194,7 +231,7 @@ private:
             go->setEnabled(available && !held);
             go->setText(held ? tr("HOLD") : tr("GO"));
             back->setEnabled(cues.previous() >= 0);
-            QString title = list.steps.empty() ? tr("Add cues in Cue list") : tr("End of cue list");
+            QString title = list.steps.empty() ? tr("Add cues in Compose → Sequence") : tr("End of cue list");
             if (available) {
                 const auto &cue = list.steps[index];
                 auto description = QString::fromStdString(cue.description);
@@ -204,7 +241,7 @@ private:
                     else if (!cue.actions.empty()) description = tr("%1 actions").arg(cue.actions.size());
                 }
                 title = tr("Next  ·  %1   %2").arg(index + 1).arg(description);
-                if (held) title += tr("    ·    Waiting for input");
+                if (held) title += "    ·    " + m_show.waitingFor(cue.control);
             }
             next->setText(title);
             next->setToolTip(title);
@@ -241,7 +278,7 @@ private:
         auto *layout = new QGridLayout(card);
         layout->setHorizontalSpacing(28);
         layout->setVerticalSpacing(12);
-        auto *title = new QLabel(tr("Start a project"));
+        auto *title = new QLabel(tr("Compose"));
         title->setObjectName("startTitle");
         layout->addWidget(title, 0, 0);
         auto *examples = new QLabel(tr("Explore"));
@@ -264,8 +301,8 @@ private:
             const auto name = QInputDialog::getText(this, tr("New timeline"), tr("Name")).trimmed();
             if (!name.isEmpty()) m_show.addTimeline(name);
         });
-        connect(action(1, 0, tr("Connect a device"), tr("Browse OSCQuery or configure OSC, MIDI and DMX.")),
-                &QPushButton::clicked, this, [this] { m_devices->show(); m_devices->raise(); });
+        connect(action(1, 0, tr("Start from a preset"), tr("In Setup, select a preset and add a cue or create a timeline.")),
+                &QPushButton::clicked, this, [this] { switchWorkspace(0); });
         connect(action(2, 0, tr("Build a rule"), tr("Choose an input and the action it triggers.")),
                 &QPushButton::clicked, this, [this, composition] {
             switchWorkspace(1);
@@ -305,7 +342,7 @@ private:
         m_settings.setValue("krumbEndpoint", text);
         m_undo.clear();
         remember({});
-        switchWorkspace(2);
+        compose(5);
     }
 
     void openDemo()
@@ -314,7 +351,7 @@ private:
         demo(m_show);
         m_undo.clear();
         remember({});
-        switchWorkspace(1);
+        compose(3);
     }
 
     QJsonDocument project() const
@@ -367,6 +404,7 @@ private:
         }
         m_undo.clear();
         remember(path);
+        switchWorkspace(0);
     }
 
     void createMenus()
@@ -519,9 +557,9 @@ private:
     void saveWorkspace()
     {
         const int index = m_workspace->currentIndex();
-        m_settings.setValue(QString("workspaceLayout/%1").arg(index), saveState());
+        m_settings.setValue(QString("studioLayout/%1").arg(index), saveState());
         for (auto *dock : findChildren<QDockWidget *>(Qt::FindDirectChildrenOnly)) {
-            const auto key = QString("pages/%1/%2").arg(index).arg(dock->objectName());
+            const auto key = QString("studioPages/%1/%2").arg(index).arg(dock->objectName());
             if (auto *tabs = dock->findChild<QTabWidget *>("panelTabs"))
                 m_settings.setValue(key, tabs->currentIndex());
             else if (auto *manager = dock->findChild<dm::Manager *>())
@@ -533,12 +571,12 @@ private:
     {
         m_workspace->setCurrentIndex(index);
         m_modes[index]->setChecked(true);
-        if (!restoreState(m_settings.value(QString("workspaceLayout/%1").arg(index)).toByteArray())) {
+        if (!restoreState(m_settings.value(QString("studioLayout/%1").arg(index)).toByteArray())) {
             defaultLayout(index);
             return;
         }
         for (auto *dock : findChildren<QDockWidget *>(Qt::FindDirectChildrenOnly)) {
-            const auto key = QString("pages/%1/%2").arg(index).arg(dock->objectName());
+            const auto key = QString("studioPages/%1/%2").arg(index).arg(dock->objectName());
             const int page = m_settings.value(key, 0).toInt();
             if (auto *tabs = dock->findChild<QTabWidget *>("panelTabs"))
                 tabs->setCurrentIndex(qBound(0, page, tabs->count() - 1));
@@ -555,16 +593,12 @@ private:
         addDockWidget(Qt::LeftDockWidgetArea, m_library);
         addDockWidget(Qt::BottomDockWidgetArea, m_trace);
         tabifyDockWidget(m_devices, m_library);
-        m_library->findChild<QTabWidget *>("panelTabs")->setCurrentIndex(index == 2 ? 1 : 0);
+        m_library->findChild<QTabWidget *>("panelTabs")->setCurrentIndex(0);
         static_cast<QTabWidget *>(m_trace->widget())->setCurrentIndex(0);
-        if ((index == 0 || index == 2) && width() >= 1250 && !m_show.timelines().empty()) {
+        if (index == 1 && width() >= 1100) {
             m_library->show();
             m_library->raise();
             resizeDocks({m_library}, {300}, Qt::Horizontal);
-        }
-        if (index == 1) {
-            m_trace->show();
-            resizeDocks({m_trace}, {qBound(200, height() / 4, 280)}, Qt::Vertical);
         }
     }
 
@@ -603,6 +637,7 @@ private:
     pxs::AppMenu *m_menu = nullptr;
     QSettings m_settings;
     QUndoStack m_undo;
+    QTabWidget *m_composition = nullptr;
     QStackedWidget *m_workspace = nullptr;
     QMenu *m_panels = nullptr;
     QAction *m_panelButtons = nullptr, *m_compactPanels = nullptr;
@@ -883,7 +918,7 @@ int main(int argc, char **argv)
     if (preview >= 0 && preview + 2 < arguments.size()) {
         const bool score = arguments[preview + 1].startsWith("krumb");
         const bool causal = arguments[preview + 1] == "krumb-causal";
-        const int page = score ? (arguments[preview + 1] == "krumb-live" || causal ? 3 : 2) : arguments[preview + 1].toInt();
+        const int page = score ? (arguments[preview + 1] == "krumb-live" || causal ? 2 : 1) : arguments[preview + 1].toInt();
         if (score) {
             Workspace::loadProject(empty, show);
             krumbDemo(show, "127.0.0.1", 1);
@@ -896,11 +931,13 @@ int main(int argc, char **argv)
             }
         }
         workspace.selectWorkspace(page);
+        if (score && page == 1) workspace.compose(5);
+        if (causal) workspace.findChild<QCheckBox *>("showScore")->setChecked(true);
         workspace.show();
         if (causal)
             for (auto *button : workspace.findChildren<QPushButton *>("causalToggle"))
                 if (button->isVisible()) button->click();
-        if (!score && (page == 1 || page == 3)) {
+        if (!score && (page == 1 || page == 2)) {
             show.sequencer().go();
             show.startRecording();
             const auto source = show.variables().first().source;
@@ -909,7 +946,7 @@ int main(int argc, char **argv)
             QTimer::singleShot(1000, &app, [&, source] { show.simulate(source, 127); });
             QTimer::singleShot(1450, &app, [&] { show.stopRecording(); });
         }
-        QTimer::singleShot(causal ? 1400 : page == 1 || page == 3 ? 4100 : 450, &app, [&] {
+        QTimer::singleShot(causal ? 1400 : page == 1 || page == 2 ? 4100 : 450, &app, [&] {
             app.exit(workspace.grab().save(arguments[preview + 2]) ? 0 : 1);
         });
     } else if (test) {
@@ -959,19 +996,22 @@ int main(int argc, char **argv)
             }
             return 0;
         }
-        if (arguments.contains("--oscquery-load")) return runNamespaceTest(app, devices);
+        if (arguments.contains("--oscquery-load")) {
+            if (!Workspace::loadProject(empty, show)) return 1;
+            return runNamespaceTest(app, devices, show, workspace);
+        }
 #endif
         auto *library = workspace.findChild<QDockWidget *>("library2");
         auto *sections = library ? library->findChild<QTabWidget *>("panelTabs") : nullptr;
         if (!sections) return 1;
         workspace.selectWorkspace(0);
         sections->setCurrentIndex(2);
-        workspace.selectWorkspace(2);
-        if (sections->currentIndex() != 1) return 1;
+        workspace.selectWorkspace(1);
+        if (sections->currentIndex() != 0) return 1;
         workspace.selectWorkspace(0);
         if (sections->currentIndex() != 2) return 1;
         workspace.resize(1100, 720);
-        workspace.selectWorkspace(3);
+        workspace.selectWorkspace(2);
         workspace.selectWorkspace(1);
         const auto trigger = show.triggers().first();
         const auto background = show.currentTimeline();
@@ -1004,6 +1044,22 @@ int main(int argc, char **argv)
             && show.triggers().isEmpty() && show.variables().isEmpty() && show.simulation();
         auto *runGo = workspace.findChild<QPushButton *>("runGo");
         const bool emptyTransport = runGo && !runGo->isEnabled();
+        // A whole show can be made of preset recalls alone.
+        const scenario::Address target{42, "/level"};
+        show.setPresets({{"Low", scenario::Preset::Scope::Custom, {{target, 0.2}}},
+                         {"High", scenario::Preset::Scope::Custom, {{target, 0.9}}}});
+        show.appendPresetCue(0, nullptr);
+        show.appendPresetCue(1, nullptr);
+        show.appendPresetCue(0, nullptr);
+        const auto presetShow = show.toJson();
+        if (!show.fromJson(presetShow) || !show.timelines().empty()) return 1;
+        workspace.selectWorkspace(2);
+        for (double expected : {0.2, 0.9, 0.2}) {
+            if (!runGo->isEnabled()) return 1;
+            runGo->click();
+            if (show.value(target) != expected) return 1;
+        }
+        if (!Workspace::loadProject(empty, show)) return 1;
         krumbDemo(show, "127.0.0.1", 1);
         const auto densityRule = show.triggers().first();
         const auto accentRule = show.triggers().at(1);
@@ -1011,7 +1067,7 @@ int main(int argc, char **argv)
         const auto example = show.toJson();
         const bool exampleRoundTrip = show.fromJson(example) && show.toJson() == example;
         auto &cues = show.sequencer();
-        workspace.selectWorkspace(3);
+        workspace.selectWorkspace(2);
         if (!emptyTransport || !runGo->isEnabled()) return 1;
         runGo->click();
         runGo->click();
@@ -1028,9 +1084,11 @@ int main(int argc, char **argv)
         runGo->click();
         const auto &steps = cues.sequence(cues.current()).steps;
         if (steps.size() != 100 || show.triggers().size() != 50 || cues.go()) return 1;
+        if (!show.waitingFor(steps[3].control).contains(show.variables()[2].name)) return 1;
         show.simulate(show.variables()[4].source, .5);
         if (cues.go()) return 1;
         show.simulate(show.variables()[2].source, 1);
+        if (!show.waitingFor(steps[3].control).isEmpty()) return 1;
         if (!cues.go() || cues.position() != 3 || steps[3].control.factor(.5) != .5) return 1;
         show.simulate(show.variables()[2].source, 0);
         if (show.animation(steps[3].timeline)->state != tl::State::Stopped) return 1;
