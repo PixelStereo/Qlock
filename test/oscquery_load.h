@@ -76,7 +76,7 @@ inline int runNamespaceTest(QApplication &app, pxs::devices::Devices &devices, p
             append->click();
             auto &seq = show.sequencer();
             if (!show.timelines().empty() || seq.current() < 0 || seq.sequence(seq.current()).steps.size() != 1
-                || seq.sequence(seq.current()).steps.front().snapshot != 2 || !seq.go()) return app.exit(9);
+                || seq.sequence(seq.current()).steps.front().preset != 2 || !seq.go()) return app.exit(9);
             create->click();
             const auto *timeline = show.animation(show.currentTimeline());
             if (!timeline || timeline->tracks.size() != 2 || timeline->tracks.front().keys.size() != 1 ||

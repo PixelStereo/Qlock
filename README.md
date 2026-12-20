@@ -32,7 +32,15 @@ Build timelines, respond to live inputs, and see what your show is waiting for.
 4. Select a preset and click **+ Add preset cue**. Repeat in show order. Qlock creates the first sequence for you. Choose **Open sequence** to review your cues in **Compose**.
 5. In **Live**, press **GO**. Keep **Simulation** on while rehearsing. Turn it off when you’re ready to send output.
 
-Each **GO** recalls one preset instantly. You can run an entire show this way without a timeline. For animation, choose **Create timeline from preset** to start with a key at zero for each captured parameter.
+Run an entire show with presets alone, or choose **Create timeline from preset** to animate each captured parameter from its first key.
+
+### Fading between looks
+
+- **Setup → Edit** sets a preset’s default fade. Each parameter can have its own time, delay and curve. A time of zero cuts directly to the target.
+- **Compose → Sequence → Inspect step** changes the transition for this cue only. Choose a default fade and curve, then adjust individual parameters. Clear a parameter field to inherit its timing. Choose **Apply to Step**.
+- **Live** shows active fades and time remaining. **AUTO** waits for the longest delay plus fade on any parameter, then the post-wait. A new recall takes over only the parameters it contains.
+
+If Qlock has no starting value for a parameter, it sends the target at the end of the fade.
 
 **Full project** includes writable numeric parameters across devices, variables and timeline controls. **Empty** creates a preset without values. Use **Edit** to add targets manually.
 

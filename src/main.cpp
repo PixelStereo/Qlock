@@ -10,10 +10,13 @@
 #include "logo.hpp"
 #ifdef QLOCK_TESTS
 #include "../test/oscquery_load.h"
+#include "../test/preset_fades.h"
 #include <QUdpSocket>
 #endif
 
 namespace dm = pxs::devicemanager;
+static constexpr auto projectFormat = "qlock-4";
+static const QString autosaveKey = QStringLiteral("autosave/") + projectFormat;
 namespace scenario = pxs::scenario;
 namespace tl = pxs::core::timeline;
 
@@ -183,7 +186,7 @@ protected:
         m_settings.setValue("geometry", saveGeometry());
         m_settings.setValue("extraPanels", m_extraPanels);
         saveWorkspace();
-        m_settings.setValue("autosave", project().toJson(QJsonDocument::Compact));
+        m_settings.setValue(autosaveKey, project().toJson(QJsonDocument::Compact));
         QMainWindow::closeEvent(event);
     }
 
@@ -234,12 +237,7 @@ private:
             QString title = list.steps.empty() ? tr("Add cues in Compose → Sequence") : tr("End of cue list");
             if (available) {
                 const auto &cue = list.steps[index];
-                auto description = QString::fromStdString(cue.description);
-                if (description.isEmpty()) {
-                    if (const auto *a = m_show.animation(cue.timeline)) description = QString::fromStdString(a->name);
-                    else if (cue.snapshot) description = m_show.snapshotName(cue.snapshot);
-                    else if (!cue.actions.empty()) description = tr("%1 actions").arg(cue.actions.size());
-                }
+                const auto description = m_show.cueName(cue, index);
                 title = tr("Next  ·  %1   %2").arg(index + 1).arg(description);
                 if (held) title += "    ·    " + m_show.waitingFor(cue.control);
             }
@@ -356,7 +354,7 @@ private:
 
     QJsonDocument project() const
     {
-        return QJsonDocument(QJsonObject{{"format", "qlock-3"}, {"devices", m_context.devices.toJson()},
+        return QJsonDocument(QJsonObject{{"format", projectFormat}, {"devices", m_context.devices.toJson()},
                                          {"show", m_show.toJson()}});
     }
 
@@ -399,7 +397,7 @@ private:
         QFile input(path);
         if (!input.open(QIODevice::ReadOnly) || input.size() > 64 * 1024 * 1024
             || !loadProject(QJsonDocument::fromJson(input.readAll()).object(), m_show)) {
-            QMessageBox::warning(this, tr("Open project"), tr("This Qlock project could not be opened."));
+            QMessageBox::warning(this, tr("Open project"), tr("Cannot open this file. This version requires a %1 project.").arg(projectFormat));
             return;
         }
         m_undo.clear();
@@ -618,7 +616,7 @@ private:
 public:
     static bool loadProject(const QJsonObject &object, scenario::Scenario &show)
     {
-        if (object["format"] != "qlock-3" || !object["devices"].isObject() || !object["show"].isObject()) return false;
+        if (object["format"] != projectFormat || !object["devices"].isObject() || !object["show"].isObject()) return false;
         const auto deviceState = object["devices"].toObject();
         pxs::core::device::Registry validation;
         if (!validation.fromJson(QJsonDocument(deviceState).toJson(QJsonDocument::Compact).toStdString())) return false;
@@ -711,7 +709,7 @@ static void demo(scenario::Scenario &show)
     opening.actions = {{.description = "Ambiance", .timeline = ambient},
                        {.description = "Projection", .timeline = video}};
     sequence.steps = {opening, {.description = "Accueil", .timeline = welcome},
-                      {.snapshot = 1, .description = "Noir"}};
+                      {.description = "Noir", .preset = 1}};
     show.sequencer().add(sequence);
 }
 
@@ -772,13 +770,13 @@ static void krumbDemo(scenario::Scenario &show, const QString &host, quint16 por
     sequence.name = "Krumb · Texture and accent";
     sequence.tracking = false;
     sequence.steps = {
-        {.snapshot = 1, .description = "Prepare quiet texture"},
+        {.description = "Prepare quiet texture", .preset = 1},
         {.description = "Loop position drift", .timeline = drift, .loop = tl::Loop::Loop},
         {.description = "Play octave accent", .timeline = accent, .loop = tl::Loop::Once},
         {.description = "Stop and mute", .actions = {
             {.description = "Stop position drift", .timeline = drift, .action = tl::Action::Stop},
             {.description = "Stop accent", .timeline = accent, .action = tl::Action::Stop},
-            {.snapshot = 2, .description = "Mute Krumb"}}}
+            {.description = "Mute Krumb", .preset = 2}}}
     };
     auto ending = sequence.steps.back();
     sequence.steps.pop_back();
@@ -906,12 +904,12 @@ int main(int argc, char **argv)
     };
     QObject::connect(&devices, &pxs::devices::Devices::outputsChanged, &app, refreshDmx);
     QObject::connect(&show, &scenario::Scenario::simulationChanged, &app, refreshDmx);
-    const QJsonObject empty{{"format", "qlock-3"}, {"devices", devices.toJson()}, {"show", show.toJson()}};
+    const QJsonObject empty{{"format", projectFormat}, {"devices", devices.toJson()}, {"show", show.toJson()}};
     const QSettings settings;
     if (test || (preview >= 0 && arguments.value(preview + 1) != "start"))
         demo(show);
     else if (preview < 0 && settings.value("restore", true).toBool())
-        Workspace::loadProject(QJsonDocument::fromJson(settings.value("autosave").toByteArray()).object(), show);
+        Workspace::loadProject(QJsonDocument::fromJson(settings.value(autosaveKey).toByteArray()).object(), show);
     Workspace workspace(show, empty);
     if (!test && preview < 0 && settings.value("discover", true).toBool())
         QTimer::singleShot(250, &devices, &pxs::devices::Devices::startDiscovery);
@@ -995,6 +993,10 @@ int main(int argc, char **argv)
                 spin(150);
             }
             return 0;
+        }
+        if (arguments.contains("--preset-fades")) {
+            if (!Workspace::loadProject(empty, show)) return 1;
+            return testPresetFades(show, workspace, empty, arguments.value(arguments.indexOf("--preset-fades") + 1));
         }
         if (arguments.contains("--oscquery-load")) {
             if (!Workspace::loadProject(empty, show)) return 1;
