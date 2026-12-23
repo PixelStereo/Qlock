@@ -2,6 +2,7 @@
 
 ## Non publié
 
+- « Outputs on » remplace « Simulation » : le spectacle se joue de la même façon, sorties actives ou non, et rien ne part quand elles sont coupées. Les activer pendant la lecture demande confirmation. Basculer n’arrête plus rien.
 - Identité de Qlock : logo, icône d’application, fenêtre À propos, et métadonnées macOS et Windows.
 
 ## 0.2.0

@@ -2,7 +2,7 @@
 
 **100 cues · 5 sections · 20 groups · 50 rules**
 
-Choose **File → Open Krumb example** and enter Krumb’s OSCQuery endpoint, such as `127.0.0.1:49152`. Leave **Simulation** on for the first pass. To rehearse without Krumb, use `127.0.0.1:1` and stay in Simulation.
+Choose **File → Open Krumb example** and enter Krumb’s OSCQuery endpoint, such as `127.0.0.1:49152`. Leave **Outputs on** unchecked for the first pass. To rehearse without Krumb, use `127.0.0.1:1` and keep the outputs off.
 
 ## Try the first transition
 
@@ -39,7 +39,7 @@ Scenes P01–P48 each cover two consecutive cues from 004 through 099. They alte
 
 ## Connect live
 
-Load audio or choose Pink Noise in Krumb. Check its OSCQuery port and verify its parameter tree in **Device Manager**. Turn off **Simulation** and send the following OSC values to Qlock on local UDP port **9010**. Switching modes clears simulated inputs.
+Load audio or choose Pink Noise in Krumb. Check its OSCQuery port and verify its parameter tree in **Device Manager**. Check **Outputs on** and send the following OSC values to Qlock on local UDP port **9010**. Switching the outputs stops nothing and keeps the inputs as they are.
 
 | Address | Input | Effect |
 | --- | --- | --- |
@@ -50,6 +50,6 @@ Load audio or choose Pink Noise in Krumb. Check its OSCQuery port and verify its
 | `/qlock/mix` | 0–1 | Scales numeric timeline output at the cue’s depth |
 | `/qlock/pulse` | 0–1 | Triggers the armed scene’s response |
 
-In live mode, send hold values repeatedly, for example every 100 ms. A reading below 0.5 or a gap longer than 750 ms triggers the configured release response. Simulation retains the last input. Use a continuously refreshed source for live holds. Stopping a timeline leaves its last parameter values in place. These controls are for show playback only.
+Send hold values repeatedly, with the outputs on or off, for example every 100 ms. A reading below 0.5 or a gap longer than 750 ms triggers the configured release response. A value set by hand with **Simulate input…** lasts until the next one. Use a continuously refreshed source for live holds. Stopping a timeline leaves its last parameter values in place. These controls are for show playback only.
 
 At 100% depth, Mix 0.5 halves the curve. At 50% depth, the same input produces 75% of the curve. A weighted cue waits for its first Mix value. Save the project as a `.qlock` file to keep your changes.
