@@ -18,8 +18,8 @@ int main(int argc, char **argv)
     auto old = scenario.toJson();
     old.remove("version");
     if (scenario.fromJson(old)) return 18;
-    scenario.setSimulation(false);
-    if (!scenario.fromJson(scenario.toJson()) || !scenario.simulation()) return 10;
+    scenario.setOutputsEnabled(true);
+    if (!scenario.fromJson(scenario.toJson()) || scenario.outputsEnabled()) return 10;
     auto choices = scenario.presets();
     choices.swapItemsAt(0, 1);
     scenario.setPresets(choices);
@@ -67,7 +67,7 @@ int main(int argc, char **argv)
     });
     QTimer::singleShot(375, &app, [&] {
         const auto &runs = scenario.runs();
-        const bool passed = scenario.simulation() && !scenario.replaying() && runs.size() == 2
+        const bool passed = !scenario.outputsEnabled() && !scenario.replaying() && runs.size() == 2
             && runs[0].timeline == a && runs[0].completed && runs[1].timeline == b
             && runs[0].start >= 0.17 && runs[1].start > runs[0].start;
         app.exit(passed ? 0 : 1);

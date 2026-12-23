@@ -51,6 +51,7 @@ int main(int argc, char **argv)
     show.startRecording();
 
     const auto presence = QByteArray::fromHex("2f70726573656e63650000002c6600003f800000");
+    const auto absence = QByteArray::fromHex("2f70726573656e63650000002c66000000000000");
     const auto expected = QByteArray::fromHex("2f6f7574000000002c6600003f000000");
     int packets = 0;
     QObject::connect(&sink, &QUdpSocket::readyRead, &app, [&] {
@@ -64,11 +65,15 @@ int main(int argc, char **argv)
     QTimer::singleShot(300, &app, [&] {
         show.stopRecording();
         if (show.recordedSamples() != 1 || packets != 0 || show.value(variable) != 0.75) { app.exit(1); return; }
-        show.setSimulation(false);
+        show.setOutputsEnabled(true); // stops nothing and forgets nothing: the sensor goes down before it can trigger again
+        if (source.writeDatagram(absence, QHostAddress::LocalHost, inputPort) != absence.size())
+            app.exit(1);
+    });
+    QTimer::singleShot(500, &app, [&] { // past the rule's 300 ms between two launches
         if (source.writeDatagram(presence, QHostAddress::LocalHost, inputPort) != presence.size())
             app.exit(1);
     });
-    QTimer::singleShot(850, &app, [&] {
+    QTimer::singleShot(1050, &app, [&] {
         const auto *state = show.animation(id);
         const bool finished = show.value(variable) == 0.75 && !show.runs().isEmpty() && show.runs().last().end > show.runs().last().start
             && state->state == pxs::core::timeline::State::Stopped && show.runs().last().passes == 3;

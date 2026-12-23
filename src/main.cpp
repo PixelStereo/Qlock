@@ -139,12 +139,16 @@ public:
         }
         m_modes[0]->setChecked(true);
         bar->addSeparator();
-        auto *simulation = bar->addAction(tr("Simulation"));
-        simulation->setCheckable(true);
-        simulation->setChecked(m_show.simulation());
-        simulation->setToolTip(tr("Enable simulation to keep show output local."));
-        connect(simulation, &QAction::toggled, &m_show, &scenario::Scenario::setSimulation);
-        connect(&m_show, &scenario::Scenario::simulationChanged, simulation, &QAction::setChecked);
+        auto *outputs = bar->addAction(tr("Outputs on"));
+        outputs->setObjectName("outputs");
+        outputs->setCheckable(true);
+        outputs->setChecked(m_show.outputsEnabled());
+        outputs->setToolTip(tr("Send what the show plays to the devices. Off, the show runs the same and nothing leaves."));
+        connect(outputs, &QAction::triggered, this, [this, outputs](bool on) {
+            m_show.switchOutputs(this, on);
+            outputs->setChecked(m_show.outputsEnabled()); // refused: as it was
+        });
+        connect(&m_show, &scenario::Scenario::outputsChanged, outputs, &QAction::setChecked);
         auto *stop = bar->addAction(tr("Stop all"));
         bar->widgetForAction(stop)->setObjectName("panic");
         connect(stop, &QAction::triggered, this,
@@ -155,7 +159,7 @@ public:
         m_status = new QLabel(bar);
         m_status->setObjectName("status");
         bar->addWidget(m_status);
-        connect(&m_show, &scenario::Scenario::simulationChanged, this, &Workspace::updateStatus);
+        connect(&m_show, &scenario::Scenario::outputsChanged, this, &Workspace::updateStatus);
         updateStatus();
 
         bar->addSeparator();
@@ -330,7 +334,7 @@ private:
             compose(1);
             m_show.editRule(this, -1);
         });
-        connect(action(0, 1, tr("Open project…"), tr("Resume a saved .qlock show in simulation.")),
+        connect(action(0, 1, tr("Open project…"), tr("Resume a saved .qlock show with its outputs off.")),
                 &QPushButton::clicked, this, &Workspace::chooseProject);
         connect(action(1, 1, tr("Presence sensor demo"), tr("Trigger three passes over a looping background.")),
                 &QPushButton::clicked, this, &Workspace::openDemo);
@@ -608,8 +612,8 @@ private:
 
     void updateStatus()
     {
-        m_status->setText(m_show.simulation() ? tr("SIMULATION") : tr("●  LIVE OUTPUTS"));
-        m_status->setStyleSheet(pxs::resolve(m_show.simulation() ? "color:@warn;" : "color:@live;", pxs::current()));
+        m_status->setText(m_show.outputsEnabled() ? tr("●  LIVE OUTPUTS") : tr("OUTPUTS OFF"));
+        m_status->setStyleSheet(pxs::resolve(m_show.outputsEnabled() ? "color:@live;" : "color:@warn;", pxs::current()));
     }
 
 public:
@@ -620,7 +624,7 @@ public:
         pxs::core::device::Registry validation;
         if (!validation.fromJson(QJsonDocument(deviceState).toJson(QJsonDocument::Compact).toStdString())) return false;
         return show.fromJson(object["show"].toObject(), [&] {
-            show.setSimulation(true);
+            show.setOutputsEnabled(false);
             return show.context().devices.fromJson(deviceState);
         });
     }
@@ -891,15 +895,15 @@ int main(int argc, char **argv)
     dm::Context context(devices, "Qlock");
     scenario::Scenario show(context);
     QObject::connect(&devices, &pxs::devices::Devices::dmxChanged, &app, [&] {
-        if (!show.simulation()) dmx.submit(devices.dmxUniverses());
+        if (show.outputsEnabled()) dmx.submit(devices.dmxUniverses());
     });
     const auto refreshDmx = [&] {
-        if (show.simulation()) { dmx.stop(); return; }
+        if (!show.outputsEnabled()) { dmx.stop(); return; }
         dmx.follow(devices.dmxOutputs());
         dmx.submit(devices.dmxUniverses());
     };
     QObject::connect(&devices, &pxs::devices::Devices::outputsChanged, &app, refreshDmx);
-    QObject::connect(&show, &scenario::Scenario::simulationChanged, &app, refreshDmx);
+    QObject::connect(&show, &scenario::Scenario::outputsChanged, &app, refreshDmx);
     const QJsonObject empty{{"format", projectFormat}, {"devices", devices.toJson()}, {"show", show.toJson()}};
     const QSettings settings;
     if (test || (preview >= 0 && arguments.value(preview + 1) != "start"))
@@ -951,7 +955,7 @@ int main(int argc, char **argv)
             const auto port = arguments.value(liveTest + 1).toUShort();
             if (!port || !Workspace::loadProject(empty, show)) return 1;
             krumbDemo(show, "127.0.0.1", port);
-            show.setSimulation(false);
+            show.setOutputsEnabled(true);
             auto &seq = show.sequencer();
             auto id = seq.sequence(seq.current()).steps.at(13).timeline;
             const auto device = show.triggers().first().target.device;
@@ -1011,9 +1015,24 @@ int main(int argc, char **argv)
         workspace.resize(1100, 720);
         workspace.selectWorkspace(2);
         workspace.selectWorkspace(1);
+        // The outputs' button: on at once while nothing plays; while it plays it asks, and a refusal leaves it off
+        auto *outputs = workspace.findChild<QAction *>("outputs");
+        if (!outputs || outputs->isChecked()) return 1;
+        outputs->trigger();
+        if (!show.outputsEnabled() || !outputs->isChecked()) return 1;
+        outputs->trigger();
+        if (show.outputsEnabled() || outputs->isChecked()) return 1;
         const auto trigger = show.triggers().first();
         const auto background = show.currentTimeline();
         show.transport(background, tl::Action::Play);
+        bool asked = false;
+        QTimer::singleShot(0, &app, [&asked] {
+            auto *question = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            asked = question;
+            if (question) question->reject();
+        });
+        outputs->trigger();
+        if (!asked || show.outputsEnabled() || outputs->isChecked()) return 1;
         show.simulate(show.variables().first().source, 32);
         const bool below = show.animation(trigger.timeline)->state == tl::State::Stopped
             && show.value(trigger.source) == 32.0 / 127;
@@ -1039,7 +1058,7 @@ int main(int argc, char **argv)
             && show.triggers().isEmpty() && show.sequencer().sequence(0).steps[1].timeline == 0
             && show.sequencer().sequence(0).clockParam.empty();
         const bool blank = Workspace::loadProject(empty, show) && show.timelines().empty()
-            && show.triggers().isEmpty() && show.variables().isEmpty() && show.simulation();
+            && show.triggers().isEmpty() && show.variables().isEmpty() && !show.outputsEnabled();
         auto *runGo = workspace.findChild<QPushButton *>("runGo");
         const bool emptyTransport = runGo && !runGo->isEnabled();
         // A whole show can be made of preset recalls alone.

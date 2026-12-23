@@ -20,7 +20,7 @@ Build timelines, respond to live inputs, and see what your show is waiting for.
 
 | Workspace | What you can do |
 | --- | --- |
-| **Setup** | Browse the Device Manager OSCQuery tree and check parameters to capture presets. Simulation keeps the value editors read-only. |
+| **Setup** | Browse the Device Manager OSCQuery tree and check parameters to capture presets. The value editors stay read-only while the outputs are off. |
 | **Compose** | Use the left rail to switch between Timelines, Rules, Variables, Graph, Sequence, Score, Presets and Activity. Use ↑ and ↓ when the rail has focus. |
 | **Live** | See what’s playing, what each rule needs and what’s holding the next cue. |
 
@@ -30,7 +30,7 @@ Build timelines, respond to live inputs, and see what your show is waiting for.
 2. Keep **Custom** selected. Check the paths you want, even across devices. **Select filtered** adds all matching writable parameters on this device.
 3. Name the preset and click **Capture preset**. Adjust your device and capture again to save another look with the same scope.
 4. Select a preset and click **+ Add preset cue**. Repeat in show order. Qlock creates the first sequence for you. Choose **Open sequence** to review your cues in **Compose**.
-5. In **Live**, press **GO**. Keep **Simulation** on while rehearsing. Turn it off when you’re ready to send output.
+5. In **Live**, press **GO**. Keep **Outputs on** unchecked while rehearsing: the show runs the same and nothing leaves. Check it when you’re ready to send output.
 
 Run an entire show with presets alone, or choose **Create timeline from preset** to animate each captured parameter from its first key.
 
@@ -44,7 +44,7 @@ If Qlock has no starting value for a parameter, it sends the target at the end o
 
 **Full project** includes writable numeric parameters across devices, variables and timeline controls. **Empty** creates a preset without values. Use **Edit** to add targets manually.
 
-Projects are saved as `.qlock` files and open in Simulation.
+Projects are saved as `.qlock` files and open with their outputs off.
 
 <details>
 <summary>Build from source</summary>
