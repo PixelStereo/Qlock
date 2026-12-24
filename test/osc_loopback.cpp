@@ -44,8 +44,7 @@ int main(int argc, char **argv)
     key.t = 0.02;
     key.v = 0.5;
     show.setAnimation(id, definition);
-    show.saveVariable({.name = "Presence", .source = {sensor, "/presence"}, .mapping = true,
-                       .inputHigh = 2, .outputHigh = 1.5});
+    show.saveVariable({{.mapping = true, .inputHigh = 2, .outputHigh = 1.5}, 0, "Presence", {sensor, "/presence"}});
     const pxs::scenario::Address variable{pxs::scenario::VariableHolder, QString::number(show.variables().first().id)};
     show.setTriggers({{.name = "Welcome", .source = variable, .timeline = id}});
     show.startRecording();
