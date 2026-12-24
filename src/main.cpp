@@ -899,7 +899,7 @@ int main(int argc, char **argv)
     });
     const auto refreshDmx = [&] {
         if (!show.outputsEnabled()) { dmx.stop(); return; }
-        dmx.follow(devices.dmxOutputs());
+        dmx.setOutputs(devices.dmxOutputs());
         dmx.submit(devices.dmxUniverses());
     };
     QObject::connect(&devices, &pxs::devices::Devices::outputsChanged, &app, refreshDmx);
