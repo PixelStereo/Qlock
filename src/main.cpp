@@ -692,7 +692,7 @@ static void demo(scenario::Scenario &show)
     const auto video = make("Projection", "/video", 28, 1);
     const auto settle = make("Retour au calme", "/welcome", 4, 1);
     show.setCurrentTimeline(ambient);
-    show.saveVariable({.name = "Présence", .source = {sensor, "/presence"}, .mapping = true, .inputHigh = 127});
+    show.saveVariable({{.mapping = true, .inputHigh = 127}, 0, "Présence", {sensor, "/presence"}});
     const scenario::Address presence{scenario::VariableHolder, QString::number(show.variables().first().id)};
     show.setTriggers({{.name = "Présence détectée", .source = presence, .timeline = welcome},
                       {.name = "Accueil terminé", .timeline = settle, .completed = welcome,
@@ -724,10 +724,9 @@ static void krumbDemo(scenario::Scenario &show, const QString &host, quint16 por
     const auto input = devices.addEndpoint({.name = "Krumb example control", .host = "127.0.0.1", .port = 9010});
     const auto controller = devices.add(Device{.name = "Krumb example controller",
         .addresses = {{"/qlock/energy"}, {"/qlock/accent"}, {"/qlock/hold"}, {"/qlock/enable"}, {"/qlock/mix"}, {"/qlock/pulse"}}, .patches = {{input, Direction::In}}});
-    show.saveVariable({.name = "Energy", .source = {controller, "/qlock/energy"}, .mapping = true,
-                       .inputHigh = 127, .outputHigh = 12, .smoothing = 140});
-    show.saveVariable({.name = "Accent", .source = {controller, "/qlock/accent"}, .mapping = true,
-                       .inputHigh = 127});
+    show.saveVariable({{.mapping = true, .inputHigh = 127, .outputHigh = 12, .smoothing = 140},
+                       0, "Energy", {controller, "/qlock/energy"}});
+    show.saveVariable({{.mapping = true, .inputHigh = 127}, 0, "Accent", {controller, "/qlock/accent"}});
     show.saveVariable({.name = "Grip", .source = {controller, "/qlock/hold"}});
     show.saveVariable({.name = "Enable", .source = {controller, "/qlock/enable"}});
     show.saveVariable({.name = "Mix", .source = {controller, "/qlock/mix"}});
