@@ -21,8 +21,9 @@ inline int runNamespaceTest(QApplication &app, pxs::devices::Devices &devices, p
         auto *socket = server.nextPendingConnection();
         QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, &tree] {
             if (!socket->peek(8192).contains("\r\n\r\n")) return;
-            const auto body = socket->readAll().contains("HOST_INFO")
-                ? QByteArray(R"({"NAME":"Load test","OSC_PORT":9001,"EXTENSIONS":{}})") : tree;
+            const auto request = socket->readAll();
+            const auto body = request.contains("HOST_INFO") ? QByteArray(R"({"NAME":"Load test","OSC_PORT":9001,"EXTENSIONS":{}})")
+                : request.contains("?VALUE") ? QByteArray(R"({"VALUE":[1]})") : tree;
             socket->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
                           + QByteArray::number(body.size()) + "\r\n\r\n" + body);
             socket->disconnectFromHost();
@@ -78,7 +79,10 @@ inline int runNamespaceTest(QApplication &app, pxs::devices::Devices &devices, p
                 return app.exit(7);
             mode->setCurrentIndex(int(pxs::scenario::Preset::Scope::Custom));
             name->setText("First look");
-            save->click();
+            save->click(); // saved once the device has said its values
+            QElapsedTimer capture;
+            capture.start();
+            while (show.presets().size() < 2 && capture.elapsed() < 5000) QCoreApplication::processEvents(QEventLoop::AllEvents, 25);
             const auto presets = show.presets();
             if (presets.size() != 2 || presets.last().entries.size() != 2 ||
                 presets.last().entries.first().value != 1 || presets.last().entries.first().target.device != id)
