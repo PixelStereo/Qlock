@@ -32,8 +32,9 @@ set_target_properties(Qlock PROPERTIES
 install(TARGETS Qlock BUNDLE DESTINATION . RUNTIME DESTINATION bin)
 
 # The application icons, painted from the logo: cmake --build build --target make_icons && ./make_icons packaging/
-add_executable(make_icons EXCLUDE_FROM_ALL tools/make_icons.cpp src/logo.cpp)
+add_executable(make_icons EXCLUDE_FROM_ALL "${PXS_QT_DIR}/tools/make_icons.cpp" src/logo.cpp)
 target_include_directories(make_icons PRIVATE src)
+target_compile_definitions(make_icons PRIVATE PXS_ICON_NAME="qlock")
 target_link_libraries(make_icons PRIVATE Qt6::Gui)
 
 include(CTest)
